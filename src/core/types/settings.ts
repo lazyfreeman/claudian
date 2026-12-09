@@ -115,6 +115,8 @@ export interface ClaudianSettings {
   titleGenerationModel: string;
   /** New chat tabs start with their title shown instead of a number; open tabs keep their display. */
   showTabTitlesByDefault: boolean;
+  /** Show a desktop system notification when a response finishes while Obsidian is not focused. */
+  notifyOnTurnComplete: boolean;
   /** Chat text size as a percentage of the note font size. */
   chatFontScale: number;
 

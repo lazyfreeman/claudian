@@ -365,6 +365,15 @@ export class ClaudianSettingTab extends PluginSettingTab {
       });
 
     new AccessibleSetting(container)
+      .setName(t('settings.notifyOnTurnComplete.name'))
+      .setDesc(t('settings.notifyOnTurnComplete.desc'))
+      .addToggle((toggle) => {
+        bindCommittedControl(toggle, () => this.host.settings.notifyOnTurnComplete ?? true, async value => {
+          await this.host.mutateSettings(settings => { settings.notifyOnTurnComplete = value; });
+        });
+      });
+
+    new AccessibleSetting(container)
       .setName(t('settings.enableAutoScroll.name'))
       .setDesc(t('settings.enableAutoScroll.desc'))
       .addToggle((toggle) => {

@@ -792,6 +792,13 @@
         "discard": "Verwerfen",
         "emptyHint": "Agents füllen dies im Laufe des Projekts aus."
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "Antwort abgeschlossen",
+      "completedWithTitle": "Antwort abgeschlossen: {title}",
+      "error": "Antwort fehlgeschlagen",
+      "errorWithTitle": "Antwort fehlgeschlagen: {title}"
     }
   },
   "inlineEdit": {
@@ -1296,6 +1303,10 @@
         "desc": "Optionale erweiterte Überschreibung. Leer lassen, um die Distribution möglichst aus einem WSL-Workspace-Pfad abzuleiten, sonst wird die Standard-WSL-Distribution verwendet."
       },
       "wslWindowsPath": "Der WSL-Modus erwartet einen Linux-Befehl oder absoluten Linux-Pfad, keinen Windows-Programmpfad."
+    },
+    "notifyOnTurnComplete": {
+      "name": "Desktop-Benachrichtigungen im Hintergrund",
+      "desc": "Zeigt eine Systembenachrichtigung an, wenn eine Antwort abgeschlossen ist, während Obsidian nicht fokussiert ist."
     }
   }
 }

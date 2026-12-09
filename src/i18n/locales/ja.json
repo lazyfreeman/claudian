@@ -792,6 +792,13 @@
         "discard": "破棄",
         "emptyHint": "プロジェクトの進行に合わせて Agent が記入します。"
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "応答が完了しました",
+      "completedWithTitle": "応答が完了しました: {title}",
+      "error": "応答に失敗しました",
+      "errorWithTitle": "応答に失敗しました: {title}"
     }
   },
   "inlineEdit": {
@@ -1296,6 +1303,10 @@
         "desc": "任意の詳細設定です。空欄の場合は、可能であれば WSL ワークスペースパスからディストリビューションを推測し、それ以外はデフォルトの WSL ディストリビューションを使用します。"
       },
       "wslWindowsPath": "WSL モードでは Windows 実行ファイルパスではなく、Linux コマンドまたは Linux 絶対パスが必要です。"
+    },
+    "notifyOnTurnComplete": {
+      "name": "非フォーカス時のデスクトップ通知",
+      "desc": "Obsidian がフォーカスされていないときに応答が完了したらシステム通知を表示します。"
     }
   }
 }
