@@ -1,6 +1,11 @@
+import { execFile } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
+
+vi.mock('child_process', () => ({
+  execFile: vi.fn(),
+}));
 
 interface MockNotificationInstance {
   title: string;
@@ -10,11 +15,16 @@ interface MockNotificationInstance {
 }
 
 describe('notifyTurnCompleted', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
   let instances: MockNotificationInstance[];
   let permission: NotificationPermission;
   let requestPermission: ReturnType<typeof vi.fn<() => Promise<NotificationPermission>>>;
   let hasFocus: ReturnType<typeof vi.fn<() => boolean>>;
   let windowFocus: ReturnType<typeof vi.fn<() => void>>;
+
+  function setPlatform(platform: NodeJS.Platform): void {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  }
 
   function installMockNotification(): void {
     instances = [];
@@ -42,6 +52,8 @@ describe('notifyTurnCompleted', () => {
   }
 
   beforeEach(() => {
+    vi.mocked(execFile).mockReset();
+    setPlatform('darwin');
     installMockNotification();
     hasFocus = vi.fn(() => false);
     windowFocus = vi.fn();
@@ -51,9 +63,12 @@ describe('notifyTurnCompleted', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    if (originalPlatform) {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
   });
 
-  it('shows a system notification when Obsidian is not focused', () => {
+  it('shows a web notification on non-Windows when Obsidian is not focused', () => {
     notifyTurnCompleted({
       outcome: 'completed',
       conversationTitle: 'Refactor auth',
@@ -63,6 +78,30 @@ describe('notifyTurnCompleted', () => {
     expect(instances).toHaveLength(1);
     expect(instances[0].title).toBe('Claudian');
     expect(instances[0].options?.body).toContain('Refactor auth');
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it('shows a native Windows Toast via PowerShell on win32 when Obsidian is not focused', () => {
+    setPlatform('win32');
+
+    notifyTurnCompleted({
+      outcome: 'completed',
+      conversationTitle: 'Refactor auth',
+      enabled: true,
+    });
+
+    expect(instances).toHaveLength(0);
+    expect(execFile).toHaveBeenCalledTimes(1);
+    const [file, args, options] = vi.mocked(execFile).mock.calls[0];
+    expect(file).toBe('powershell.exe');
+    expect(args).toEqual(expect.arrayContaining(['-NoProfile', '-NonInteractive', '-Command']));
+    expect(options).toMatchObject({
+      windowsHide: true,
+      env: expect.objectContaining({
+        CLAUDIAN_NOTIFY_TITLE: 'Claudian',
+        CLAUDIAN_NOTIFY_BODY: expect.stringContaining('Refactor auth'),
+      }),
+    });
   });
 
   it('does not show a notification when Obsidian is focused', () => {
@@ -75,9 +114,12 @@ describe('notifyTurnCompleted', () => {
     });
 
     expect(instances).toHaveLength(0);
+    expect(execFile).not.toHaveBeenCalled();
   });
 
   it('does not show a notification when disabled in settings', () => {
+    setPlatform('win32');
+
     notifyTurnCompleted({
       outcome: 'completed',
       conversationTitle: 'Refactor auth',
@@ -85,6 +127,7 @@ describe('notifyTurnCompleted', () => {
     });
 
     expect(instances).toHaveLength(0);
+    expect(execFile).not.toHaveBeenCalled();
   });
 
   it('uses error copy and handles missing conversation titles', () => {
