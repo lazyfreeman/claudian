@@ -9,6 +9,7 @@ vi.mock('child_process', () => ({
 }));
 
 import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
+import { requestDesktopNotificationPermission } from '@/utils/desktopNotifications';
 
 interface MockNotificationInstance {
   title: string;
@@ -84,7 +85,40 @@ describe('notifyTurnCompleted', () => {
     expect(execFileMock).not.toHaveBeenCalled();
   });
 
-  it('shows a native Windows Toast via PowerShell on win32 when unfocused', () => {
+  it('does not request web notification permission during background turn completion', () => {
+    permission = 'default';
+
+    notifyTurnCompleted({
+      outcome: 'completed',
+      conversationTitle: 'Refactor auth',
+      enabled: true,
+    });
+
+    expect(instances).toHaveLength(0);
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('requests web notification permission explicitly on non-Windows when permission is default', () => {
+    permission = 'default';
+
+    requestDesktopNotificationPermission();
+
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not request web notification permission on Windows or when already decided', () => {
+    permission = 'default';
+    setPlatform('win32');
+    requestDesktopNotificationPermission();
+    expect(requestPermission).not.toHaveBeenCalled();
+
+    setPlatform('darwin');
+    permission = 'granted';
+    requestDesktopNotificationPermission();
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('shows a native Windows Toast via static PowerShell script and env vars on win32 when unfocused', () => {
     setPlatform('win32');
 
     notifyTurnCompleted({
@@ -98,14 +132,15 @@ describe('notifyTurnCompleted', () => {
     expect(execFileMock).toHaveBeenCalledTimes(1);
     const [command, args, opts] = execFileMock.mock.calls[0];
     expect(command).toBe('powershell.exe');
-    expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
-    expect(opts).toEqual({ windowsHide: true });
-
-    const decoded = Buffer.from(args[3], 'base64').toString('utf16le');
-    expect(decoded).toContain('activationType="protocol"');
-    expect(decoded).toContain('launch="obsidian://open?vault=My%20Vault"');
-    expect(decoded).toContain('Claudian');
-    expect(decoded).toContain('Fix &lt;A &amp; B&gt;');
+    expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command']);
+    expect(args[3]).not.toContain('Fix <A & B>');
+    expect(args[3]).toContain('$env:CLAUDIAN_TOAST_TITLE');
+    expect(args[3]).toContain('$env:CLAUDIAN_TOAST_BODY');
+    expect(args[3]).toContain('$env:CLAUDIAN_TOAST_LAUNCH');
+    expect(opts.windowsHide).toBe(true);
+    expect(opts.env.CLAUDIAN_TOAST_TITLE).toBe('Claudian');
+    expect(opts.env.CLAUDIAN_TOAST_BODY).toContain('Fix <A & B>');
+    expect(opts.env.CLAUDIAN_TOAST_LAUNCH).toBe('obsidian://open?vault=My%20Vault');
   });
 
   it('does not show a notification when Obsidian is focused', () => {

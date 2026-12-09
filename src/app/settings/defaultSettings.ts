@@ -22,7 +22,7 @@ export const DEFAULT_CLAUDIAN_SETTINGS: ClaudianSettings = {
   titleGenerationLocale: '',
   titleGenerationModel: '',
   showTabTitlesByDefault: true,
-  notifyOnTurnComplete: true,
+  notifyOnTurnComplete: false,
   chatFontScale: 100,
 
   excludedTags: [],

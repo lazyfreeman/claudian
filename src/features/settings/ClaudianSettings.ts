@@ -22,6 +22,7 @@ import { bindCommittedControl } from '@/shared/settings/CommittedControl';
 import { DebouncedSettingsWriter } from '@/shared/settings/DebouncedSettingsWriter';
 import { renderEnvironmentSettingsSection } from '@/shared/settings/EnvironmentSettingsSection';
 import { frameSettingsGroups } from '@/shared/settings/SettingsGroups';
+import { requestDesktopNotificationPermission } from '@/utils/desktopNotifications';
 
 type SettingsTabId = 'general' | 'providers' | 'skills';
 
@@ -368,8 +369,9 @@ export class ClaudianSettingTab extends PluginSettingTab {
       .setName(t('settings.notifyOnTurnComplete.name'))
       .setDesc(t('settings.notifyOnTurnComplete.desc'))
       .addToggle((toggle) => {
-        bindCommittedControl(toggle, () => this.host.settings.notifyOnTurnComplete ?? true, async value => {
+        bindCommittedControl(toggle, () => this.host.settings.notifyOnTurnComplete ?? false, async value => {
           await this.host.mutateSettings(settings => { settings.notifyOnTurnComplete = value; });
+          if (value) requestDesktopNotificationPermission();
         });
       });
 

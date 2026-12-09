@@ -26,6 +26,7 @@ const cases = [
   ['deferMathRenderingDuringStreaming', 'settings.deferMathRenderingDuringStreaming.name', true, false],
   ['expandFileEditsByDefault', 'settings.expandFileEditsByDefault.name', false, true],
   ['showTabTitlesByDefault', 'settings.showTabTitlesByDefault.name', true, false],
+  ['notifyOnTurnComplete', 'settings.notifyOnTurnComplete.name', false, true],
   ['enableAutoTitleGeneration', 'settings.autoTitle.name', true, false],
   ['titleGenerationModel', 'settings.titleModel.name', '', 'sonnet'],
   ['titleGenerationLocale', 'settings.titleLanguage.name', '', 'zh-CN'],
