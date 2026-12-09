@@ -9,38 +9,44 @@ export interface TurnCompletionNotificationOptions {
   readonly enabled: boolean;
 }
 
-const WINDOWS_POWERSHELL_AUMID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
+const WINDOWS_POWERSHELL_APP_ID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
 
-const WINDOWS_TOAST_SCRIPT = [
-  '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
-  '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null',
-  '$title = [System.Security.SecurityElement]::Escape($env:CLAUDIAN_NOTIFY_TITLE)',
-  '$body = [System.Security.SecurityElement]::Escape($env:CLAUDIAN_NOTIFY_BODY)',
-  '$xml = New-Object Windows.Data.Xml.Dom.XmlDocument',
-  '$xml.LoadXml("<toast><visual><binding template=\'ToastText02\'><text id=\'1\'>$title</text><text id=\'2\'>$body</text></binding></visual></toast>")',
-  '$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)',
-  `[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${WINDOWS_POWERSHELL_AUMID}').Show($toast)`,
-].join('; ');
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
-function showWindowsToast(title: string, body: string): void {
+function buildWindowsToastScript(title: string, body: string): string {
+  const xml = `<toast><visual><binding template="ToastText02"><text id="1">${escapeXml(title)}</text><text id="2">${escapeXml(body)}</text></binding></visual></toast>`;
+  const escapedXml = xml.replace(/'/g, "''");
+  return [
+    '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
+    '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null',
+    '$xml = New-Object Windows.Data.Xml.Dom.XmlDocument',
+    `$xml.LoadXml('${escapedXml}')`,
+    '$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)',
+    `[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${WINDOWS_POWERSHELL_APP_ID}').Show($toast)`,
+  ].join('; ');
+}
+
+function showWindowsToastNotification(title: string, body: string): void {
   try {
+    const script = buildWindowsToastScript(title, body);
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_TOAST_SCRIPT],
-      {
-        windowsHide: true,
-        env: {
-          ...process.env,
-          CLAUDIAN_NOTIFY_TITLE: title,
-          CLAUDIAN_NOTIFY_BODY: body,
-        },
-      },
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { windowsHide: true },
       () => {
-        // Ignore platform notification errors so turn settlement is never disrupted.
+        // Ignore PowerShell toast errors so turn settlement is never disrupted.
       },
     );
   } catch {
-    // Ignore platform notification errors so turn settlement is never disrupted.
+    // Ignore spawn errors on restricted environments.
   }
 }
 
@@ -76,8 +82,8 @@ function showWebNotification(title: string, body: string): void {
 
 /**
  * Shows a desktop system notification when a turn settles while Obsidian is not focused.
- * On Windows, uses native WinRT Toast notifications via PowerShell because Obsidian's
- * Electron renderer may not have a registered Windows AppUserModelID for Web Notifications.
+ * Uses native WinRT Toast notifications on Windows (where Electron's Web Notification is often
+ * silently dropped without a registered AppUserModelID) and Web Notifications elsewhere.
  */
 export function notifyTurnCompleted(options: TurnCompletionNotificationOptions): void {
   if (!options.enabled) return;
@@ -90,7 +96,7 @@ export function notifyTurnCompleted(options: TurnCompletionNotificationOptions):
     : (trimmedTitle ? t('chat.notification.completedWithTitle', { title: trimmedTitle }) : t('chat.notification.completed'));
 
   if (typeof process !== 'undefined' && process.platform === 'win32') {
-    showWindowsToast(title, body);
+    showWindowsToastNotification(title, body);
     return;
   }
 

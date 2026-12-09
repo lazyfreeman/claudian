@@ -1,11 +1,14 @@
-import { execFile } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
+const { execFileMock } = vi.hoisted(() => ({
+  execFileMock: vi.fn(),
+}));
 
 vi.mock('child_process', () => ({
-  execFile: vi.fn(),
+  execFile: execFileMock,
 }));
+
+import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
 
 interface MockNotificationInstance {
   title: string;
@@ -15,7 +18,7 @@ interface MockNotificationInstance {
 }
 
 describe('notifyTurnCompleted', () => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
   let instances: MockNotificationInstance[];
   let permission: NotificationPermission;
   let requestPermission: ReturnType<typeof vi.fn<() => Promise<NotificationPermission>>>;
@@ -52,7 +55,7 @@ describe('notifyTurnCompleted', () => {
   }
 
   beforeEach(() => {
-    vi.mocked(execFile).mockReset();
+    execFileMock.mockReset();
     setPlatform('darwin');
     installMockNotification();
     hasFocus = vi.fn(() => false);
@@ -63,12 +66,12 @@ describe('notifyTurnCompleted', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    if (originalPlatform) {
-      Object.defineProperty(process, 'platform', originalPlatform);
+    if (originalPlatformDescriptor) {
+      Object.defineProperty(process, 'platform', originalPlatformDescriptor);
     }
   });
 
-  it('shows a web notification on non-Windows when Obsidian is not focused', () => {
+  it('shows a web notification on non-Windows platforms when Obsidian is not focused', () => {
     notifyTurnCompleted({
       outcome: 'completed',
       conversationTitle: 'Refactor auth',
@@ -78,30 +81,28 @@ describe('notifyTurnCompleted', () => {
     expect(instances).toHaveLength(1);
     expect(instances[0].title).toBe('Claudian');
     expect(instances[0].options?.body).toContain('Refactor auth');
-    expect(execFile).not.toHaveBeenCalled();
+    expect(execFileMock).not.toHaveBeenCalled();
   });
 
-  it('shows a native Windows Toast via PowerShell on win32 when Obsidian is not focused', () => {
+  it('shows a native Windows Toast via PowerShell on win32 when unfocused', () => {
     setPlatform('win32');
 
     notifyTurnCompleted({
       outcome: 'completed',
-      conversationTitle: 'Refactor auth',
+      conversationTitle: 'Fix <A & B>',
       enabled: true,
     });
 
     expect(instances).toHaveLength(0);
-    expect(execFile).toHaveBeenCalledTimes(1);
-    const [file, args, options] = vi.mocked(execFile).mock.calls[0];
-    expect(file).toBe('powershell.exe');
-    expect(args).toEqual(expect.arrayContaining(['-NoProfile', '-NonInteractive', '-Command']));
-    expect(options).toMatchObject({
-      windowsHide: true,
-      env: expect.objectContaining({
-        CLAUDIAN_NOTIFY_TITLE: 'Claudian',
-        CLAUDIAN_NOTIFY_BODY: expect.stringContaining('Refactor auth'),
-      }),
-    });
+    expect(execFileMock).toHaveBeenCalledTimes(1);
+    const [command, args, opts] = execFileMock.mock.calls[0];
+    expect(command).toBe('powershell.exe');
+    expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+    expect(opts).toEqual({ windowsHide: true });
+
+    const decoded = Buffer.from(args[3], 'base64').toString('utf16le');
+    expect(decoded).toContain('Claudian');
+    expect(decoded).toContain('Fix &lt;A &amp; B&gt;');
   });
 
   it('does not show a notification when Obsidian is focused', () => {
@@ -114,12 +115,10 @@ describe('notifyTurnCompleted', () => {
     });
 
     expect(instances).toHaveLength(0);
-    expect(execFile).not.toHaveBeenCalled();
+    expect(execFileMock).not.toHaveBeenCalled();
   });
 
   it('does not show a notification when disabled in settings', () => {
-    setPlatform('win32');
-
     notifyTurnCompleted({
       outcome: 'completed',
       conversationTitle: 'Refactor auth',
@@ -127,7 +126,7 @@ describe('notifyTurnCompleted', () => {
     });
 
     expect(instances).toHaveLength(0);
-    expect(execFile).not.toHaveBeenCalled();
+    expect(execFileMock).not.toHaveBeenCalled();
   });
 
   it('uses error copy and handles missing conversation titles', () => {
