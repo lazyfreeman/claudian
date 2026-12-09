@@ -389,6 +389,7 @@ export class SessionModel {
       notifyTurnCompleted({
         outcome,
         conversationTitle,
+        vaultName: this.plugin.app.vault.getName(),
         enabled: this.plugin.settings.notifyOnTurnComplete ?? true,
       });
       if (this.presentation?.isVisible()) return;

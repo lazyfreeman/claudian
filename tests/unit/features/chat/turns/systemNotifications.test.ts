@@ -90,6 +90,7 @@ describe('notifyTurnCompleted', () => {
     notifyTurnCompleted({
       outcome: 'completed',
       conversationTitle: 'Fix <A & B>',
+      vaultName: 'My Vault',
       enabled: true,
     });
 
@@ -101,6 +102,8 @@ describe('notifyTurnCompleted', () => {
     expect(opts).toEqual({ windowsHide: true });
 
     const decoded = Buffer.from(args[3], 'base64').toString('utf16le');
+    expect(decoded).toContain('activationType="protocol"');
+    expect(decoded).toContain('launch="obsidian://open?vault=My%20Vault"');
     expect(decoded).toContain('Claudian');
     expect(decoded).toContain('Fix &lt;A &amp; B&gt;');
   });

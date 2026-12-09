@@ -6,6 +6,7 @@ import { t } from '@/i18n/i18n';
 export interface TurnCompletionNotificationOptions {
   readonly outcome: TabReviewOutcome;
   readonly conversationTitle?: string | null;
+  readonly vaultName?: string | null;
   readonly enabled: boolean;
 }
 
@@ -20,8 +21,11 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function buildWindowsToastScript(title: string, body: string): string {
-  const xml = `<toast><visual><binding template="ToastText02"><text id="1">${escapeXml(title)}</text><text id="2">${escapeXml(body)}</text></binding></visual></toast>`;
+function buildWindowsToastScript(title: string, body: string, vaultName?: string | null): string {
+  const launchUri = vaultName?.trim()
+    ? `obsidian://open?vault=${encodeURIComponent(vaultName.trim())}`
+    : 'obsidian://open';
+  const xml = `<toast activationType="protocol" launch="${escapeXml(launchUri)}"><visual><binding template="ToastText02"><text id="1">${escapeXml(title)}</text><text id="2">${escapeXml(body)}</text></binding></visual></toast>`;
   const escapedXml = xml.replace(/'/g, "''");
   return [
     '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
@@ -33,9 +37,9 @@ function buildWindowsToastScript(title: string, body: string): string {
   ].join('; ');
 }
 
-function showWindowsToastNotification(title: string, body: string): void {
+function showWindowsToastNotification(title: string, body: string, vaultName?: string | null): void {
   try {
-    const script = buildWindowsToastScript(title, body);
+    const script = buildWindowsToastScript(title, body, vaultName);
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
     execFile(
       'powershell.exe',
@@ -96,7 +100,7 @@ export function notifyTurnCompleted(options: TurnCompletionNotificationOptions):
     : (trimmedTitle ? t('chat.notification.completedWithTitle', { title: trimmedTitle }) : t('chat.notification.completed'));
 
   if (typeof process !== 'undefined' && process.platform === 'win32') {
-    showWindowsToastNotification(title, body);
+    showWindowsToastNotification(title, body, options.vaultName);
     return;
   }
 
