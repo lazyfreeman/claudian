@@ -792,6 +792,13 @@
         "discard": "Abandonner",
         "emptyHint": "Les Agents le complètent au fil du projet."
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "Réponse terminée",
+      "completedWithTitle": "Réponse terminée : {title}",
+      "error": "Échec de la réponse",
+      "errorWithTitle": "Échec de la réponse : {title}"
     }
   },
   "inlineEdit": {
@@ -1300,6 +1307,10 @@
         "desc": "Option avancée facultative. Laissez vide pour déduire la distribution depuis un chemin d’espace de travail WSL si possible, sinon la distribution WSL par défaut est utilisée."
       },
       "wslWindowsPath": "Le mode WSL attend une commande Linux ou un chemin absolu Linux, pas un chemin d’exécutable Windows."
+    },
+    "notifyOnTurnComplete": {
+      "name": "Notifications système en arrière-plan",
+      "desc": "Afficher une notification système lorsqu’une réponse se termine alors qu’Obsidian n’est pas au premier plan."
     }
   }
 }

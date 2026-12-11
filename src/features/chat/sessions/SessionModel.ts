@@ -31,6 +31,7 @@ import { ChatState } from '@/features/chat/state/ChatState';
 import type { TabReviewOutcome } from '@/features/chat/state/types';
 import { SessionTranscript } from '@/features/chat/turns/SessionTranscript';
 import { StreamController } from '@/features/chat/turns/StreamController';
+import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
 import type { ComposerInputElement } from '@/shared/composer-dropdown/types';
 import { getVaultPath } from '@/utils/path';
 
@@ -381,7 +382,22 @@ export class SessionModel {
     const attention = this.session.attention;
     const epoch = attention.reviewEpoch;
     return () => {
-      if (epoch !== attention.reviewEpoch || this.presentation?.isVisible()) return;
+      if (epoch !== attention.reviewEpoch) return;
+      if (this.plugin.settings.notifyOnTurnComplete) {
+        const conversationTitle = this.session.conversationId
+          ? this.plugin.getConversationSummary(this.session.conversationId)?.title
+          : null;
+        const vaultName = typeof this.plugin.app.vault.getName === 'function'
+          ? this.plugin.app.vault.getName()
+          : null;
+        notifyTurnCompleted({
+          outcome,
+          conversationTitle,
+          vaultName,
+          enabled: true,
+        });
+      }
+      if (this.presentation?.isVisible()) return;
       attention.markReviewRequired(outcome);
     };
   }

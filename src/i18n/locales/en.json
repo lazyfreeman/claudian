@@ -792,6 +792,13 @@
         "discard": "Discard",
         "emptyHint": "Agents fill this in as the project progresses."
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "Response finished",
+      "completedWithTitle": "Response finished: {title}",
+      "error": "Response failed",
+      "errorWithTitle": "Response failed: {title}"
     }
   },
   "inlineEdit": {
@@ -1300,6 +1307,10 @@
         "desc": "Optional advanced override. Leave empty to infer the distro from a WSL workspace path when possible, otherwise use the default WSL distro."
       },
       "wslWindowsPath": "WSL mode expects a Linux command or Linux absolute path, not a Windows executable path."
+    },
+    "notifyOnTurnComplete": {
+      "name": "Desktop notifications when unfocused",
+      "desc": "Show a system notification when a response finishes while Obsidian is not focused."
     }
   }
 }

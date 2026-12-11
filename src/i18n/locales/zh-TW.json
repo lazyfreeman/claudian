@@ -792,6 +792,13 @@
         "discard": "捨棄",
         "emptyHint": "Agent 會隨著專案進展自動填寫此處。"
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "回覆已完成",
+      "completedWithTitle": "回覆已完成：{title}",
+      "error": "回覆發生錯誤",
+      "errorWithTitle": "回覆發生錯誤：{title}"
     }
   },
   "inlineEdit": {
@@ -1300,6 +1307,10 @@
         "desc": "選填進階覆寫。留空時會盡可能從 WSL 工作區路徑推斷發行版，否則使用預設的 WSL 發行版。"
       },
       "wslWindowsPath": "WSL 模式需要 Linux 指令或 Linux 絕對路徑，而非 Windows 可執行檔路徑。"
+    },
+    "notifyOnTurnComplete": {
+      "name": "視窗未聚焦時彈出系統通知",
+      "desc": "當 Obsidian 不在前景聚焦時，AI 回覆完成後彈出系統通知。"
     }
   }
 }

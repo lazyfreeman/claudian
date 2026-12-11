@@ -286,6 +286,7 @@ export const Platform = {
 
 export class Vault extends Events {
   adapter = { basePath: '/mock/vault/path' };
+  getName(): string { return 'mock-vault'; }
   getAllLoadedFiles(): Array<TFile | TFolder> { return []; }
   getFiles(): TFile[] { return this.getAllLoadedFiles().filter((file): file is TFile => file instanceof TFile); }
   getMarkdownFiles(): TFile[] { return this.getFiles().filter(file => file.extension === 'md'); }

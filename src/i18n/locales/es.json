@@ -792,6 +792,13 @@
         "discard": "Descartar",
         "emptyHint": "Los Agents lo completan a medida que avanza el proyecto."
       }
+    },
+    "notification": {
+      "title": "Claudian",
+      "completed": "Respuesta completada",
+      "completedWithTitle": "Respuesta completada: {title}",
+      "error": "Error en la respuesta",
+      "errorWithTitle": "Error en la respuesta: {title}"
     }
   },
   "inlineEdit": {
@@ -1300,6 +1307,10 @@
         "desc": "Sobrescritura avanzada opcional. Déjala vacía para inferir la distribución desde una ruta de espacio de trabajo WSL cuando sea posible; si no, se usa la distribución WSL predeterminada."
       },
       "wslWindowsPath": "El modo WSL espera un comando Linux o una ruta absoluta de Linux, no una ruta de ejecutable de Windows."
+    },
+    "notifyOnTurnComplete": {
+      "name": "Notificaciones de escritorio sin foco",
+      "desc": "Muestra una notificación del sistema cuando finaliza una respuesta mientras Obsidian no está enfocado."
     }
   }
 }
