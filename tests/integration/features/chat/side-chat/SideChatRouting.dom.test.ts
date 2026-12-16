@@ -11,13 +11,12 @@ import {
   type SideChatDOMHarness,
   startSideChat,
 } from '@test/helpers/features/chat/SideChatDOMHarness';
-import { testDate } from '@test/helpers/testClock';
 import { waitFor } from '@testing-library/dom';
 import { Component } from 'obsidian';
 
 import type { ConversationBranchResult } from '@/core/execution';
 import type { ChatMessage, ConversationMetadataSnapshot, ImageAttachment } from '@/core/types';
-import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import type { ChatSessionHost } from '@/features/chat/ChatSessionHost';
 import { ConversationController } from '@/features/chat/conversation/ConversationController';
 import { BuiltInCommandController } from '@/features/chat/input/BuiltInCommandController';
 import { type ComposerSelectionCapture, ComposerSelections } from '@/features/chat/input/ComposerSelections';
@@ -31,12 +30,11 @@ import { createQueuedMessage } from '@/features/chat/state/chatTurnRequest';
 import { cancelSelectedDestinationTurn } from '@/features/chat/tabs/TabInputEvents';
 import type { AssembledTabRuntime } from '@/features/chat/tabs/types';
 import { StreamController } from '@/features/chat/turns/StreamController';
-import { t } from '@/i18n/i18n';
 
 afterEach(releaseSideChatHarnesses);
 
 /** Holds metadata loading for `conv-1-source` mentions; `release(null)` means the session does not exist. */
-function holdSourceMetadata(plugin: ChatFeatureHost) {
+function holdSourceMetadata(plugin: ChatSessionHost) {
   const load = deferred<void>();
   const entered = deferred<void>();
   const loads = vi.fn(() => { entered.resolve(); return load.promise; });
@@ -45,7 +43,6 @@ function holdSourceMetadata(plugin: ChatFeatureHost) {
   Object.assign(plugin, {
     ensureConversationMetadataLoaded: loads,
     getConversationMetadata: (id: string) => id === 'conv-1-source' ? source : metadata(id),
-    findConversationAcrossViews: () => null,
   });
   return {
     entered: entered.promise,
@@ -266,7 +263,7 @@ it('preserves a queued main message while the side chat runs', async () => {
   harness.backend.latest.complete();
   await sideSend;
 
-  expect(routing.state.queuedMessage).toEqual(createQueuedMessage('queued main text', { text: 'queued main text' }));
+  expect(routing.controller.queue.message).toEqual(createQueuedMessage('queued main text', { text: 'queued main text' }));
   expect(routing.mainExecutions).toEqual([]);
 });
 
@@ -462,7 +459,7 @@ it.each([false, true])('queues collapsed side commands in order with captured in
   await started;
   expect(harness.backend.sessions).toHaveLength(1);
   expect(routing.mainExecutions).toEqual([]);
-  expect(routing.state.queuedMessage).toBeNull();
+  expect(routing.controller.queue.message).toBeNull();
   harness.controller.expand();
   expect(harness.inputEl.value).toBe('Unsent side draft');
 });
@@ -505,50 +502,6 @@ it('uses saved native execution when the provider requires persistent forks', as
   });
   harness.backend.latest.complete();
   expect(await started).toBe(true);
-});
-
-/** Starts a full-session side chat whose native fork is held until the test resolves it. */
-async function startHeldFullSessionFork() {
-  const fork = deferred<Record<string, unknown>>();
-  const forkedAt: string[] = [];
-  const harness = await createHarness({ checkpoint: null, forkMode: 'full-session', buildForkProviderState: (_session, checkpoint) => {
-    forkedAt.push(checkpoint);
-    return fork.promise;
-  } });
-  const started = harness.controller.handleCommandSubmission('Explore B', []);
-  // A live reply without a native id is still the fork point: the native fork copies the whole session.
-  await waitFor(() => expect(forkedAt).toEqual(['a1']));
-  return { fork, harness, started };
-}
-
-it('forks a full-session side chat from the latest reply without a native id', async () => {
-  const { fork, harness, started } = await startHeldFullSessionFork();
-  fork.resolve({ forkSessionId: 'session-fork' });
-  await waitFor(() => expect(harness.backend.sessions).toHaveLength(1));
-  expect(harness.backend.latest.config.resumeSeed).toEqual({ providerState: { forkSessionId: 'session-fork' } });
-  harness.backend.latest.complete();
-  expect(await started).toBe(true);
-});
-
-it('refuses a full-session side chat when the latest reply was stopped before any output', async () => {
-  const buildForkProviderState = vi.fn(() => ({}));
-  const harness = await createHarness({ forkMode: 'full-session', buildForkProviderState });
-  harness.tab.state.messages = [...harness.tab.state.messages,
-    { content: 'Try again', id: 'u2', role: 'user', timestamp: testDate({ seconds: 2 }).getTime() },
-    { content: '', id: 'a2', isInterrupt: true, role: 'assistant', timestamp: testDate({ seconds: 3 }).getTime() }];
-  expect(await harness.controller.handleCommandSubmission('Explore B', [])).toBe(false);
-  expect(buildForkProviderState).not.toHaveBeenCalled();
-  expect(harness.controller.runtime).toBeNull();
-});
-
-it('fails a full-session side chat whose source moves on while the native fork is created', async () => {
-  const { fork, harness, started } = await startHeldFullSessionFork();
-  // The native fork copies whatever main holds by the time it exists.
-  harness.tab.state.messages = [...harness.tab.state.messages, { content: 'Continue', id: 'u2', role: 'user', timestamp: testDate({ seconds: 2 }).getTime() }];
-  fork.resolve({ forkSessionId: 'session-fork' });
-  await started;
-  expect(harness.backend.sessions).toHaveLength(0);
-  expect(harness.controller.runtime?.lastError).toBe(t('chat.sideChat.sourceChanged'));
 });
 
 it('uses ephemeral side execution when the provider supports ephemeral forks', async () => {
@@ -646,21 +599,6 @@ it('forks the settled transcript while the admitted main turn is still preparing
   main.releaseMain();
   await main.mainSent;
   expect(main.routing.state.messages.at(-1)).toMatchObject({ assistantMessageId: 'checkpoint-running', role: 'assistant' });
-});
-
-// Starting once main settles is covered by the full-session start above; this routing fixture runs main outside the tab's session.
-it('refuses a side chat while main runs when the provider forks the whole session', async () => {
-  const buildForkProviderState = vi.fn(() => ({}));
-  const harness = await createHarness({ forkMode: 'full-session', buildForkProviderState });
-  const main = createRunningMainRouting(harness, harness.tab.state.messages);
-  await main.mainStarted;
-
-  harness.inputEl.value = '/side Explore B';
-  await main.routing.controller.sendMessage();
-  expect(buildForkProviderState).not.toHaveBeenCalled();
-  expect(harness.controller.runtime).toBeNull();
-  main.releaseMain();
-  await main.mainSent;
 });
 
 it('refuses a side chat while the first main reply runs even though it already has a native id', async () => {

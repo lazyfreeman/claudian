@@ -1,3 +1,5 @@
+import { AsyncDisposal } from '@/utils/AsyncDisposal';
+
 import type { ChatSessionRuntime, SessionIdentity, SessionSignal } from './ChatSessionRuntime';
 
 export interface SessionRevealOptions {
@@ -31,6 +33,9 @@ interface SessionStatus {
   readonly conversationId: string | null;
   readonly isWorking: boolean;
   readonly isMainWorking: boolean;
+  // The next turn can start before the previous turn's background work finishes.
+  readonly hasActiveTurn: boolean;
+  readonly hasPendingTurnWork: boolean;
   readonly attention: ChatSessionRuntime['statusAttention'];
 }
 
@@ -47,14 +52,16 @@ type NativeHistoryFreshness =
 
 interface SessionRecord {
   readonly runtime: ChatSessionRuntime;
-  /** Last published projection; its conversation id is also this record's index key. */
+  /** Last published projection. A promotion claims its index key before notifying observers. */
   status: SessionStatus;
+  // Reattachment and deletion can both happen during an earlier eviction.
   attachment: SessionAttachment | null;
   eviction: Promise<void> | null;
   /** Its conversation was deleted; the session is disposed as soon as it is detached and idle. */
   retired: boolean;
   /** Holders that will reattach this session by its key; a held draft is never disposed as idle. */
   holds: number;
+  pendingTurnEnds: number;
   settledWaiters: Array<(settled: boolean) => void>;
   /** When a presentation last detached it; 0 if none ever has. Orders retention of viewed sessions. */
   viewedAt: number;
@@ -75,7 +82,14 @@ interface SessionRecord {
 export const NATIVE_REVISION_READ_TIMEOUT_MS = 5_000;
 
 function readStatus(runtime: ChatSessionRuntime): SessionStatus {
-  return { conversationId: runtime.conversationId, isWorking: runtime.isWorking, isMainWorking: runtime.isMainWorking, attention: runtime.statusAttention };
+  return {
+    conversationId: runtime.conversationId,
+    isWorking: runtime.isWorking,
+    isMainWorking: runtime.isMainWorking,
+    hasActiveTurn: runtime.hasActiveTurn,
+    hasPendingTurnWork: runtime.hasPendingTurnWork,
+    attention: runtime.statusAttention,
+  };
 }
 
 export class SessionRuntimePool {
@@ -84,12 +98,11 @@ export class SessionRuntimePool {
   private readonly keys = new Map<string, SessionRecord>();
   /** Removed sessions remain owned until their asynchronous cleanup finishes. */
   private readonly draining = new Set<Promise<void>>();
-  private closing = false;
-  private disposal: Promise<void> | null = null;
+  private readonly disposal = new AsyncDisposal();
   private viewSequence = 0;
 
   constructor(private readonly deps: {
-    createRuntime(identity: SessionIdentity): ChatSessionRuntime;
+    createRuntime(identity: SessionIdentity, claimConversation: (id: string) => void): ChatSessionRuntime;
     releaseHistory(id: string, canRelease: () => boolean): Promise<boolean>;
     /** The provider's opaque revision of a conversation's native history; null when unknown. */
     readNativeHistoryRevision?(id: string): Promise<string | null>;
@@ -99,8 +112,8 @@ export class SessionRuntimePool {
     onChanged(): void;
     /** A session started or stopped working, or its attention changed; the sessions listed are unchanged. */
     onStatusChanged(): void;
-    /** A conversation's session finished its work: running turns, background work and side chat. */
-    onSessionSettled?(conversationId: string): void;
+    /** One completed main turn, once its background work has settled. */
+    onTurnEnded?(conversationId: string): void;
     /** A conversation's session streamed output or changed a pending interaction; drafts have no id yet. */
     onSessionSignal?(conversationId: string, signal: SessionSignal): void;
     onError(error: unknown): void;
@@ -130,7 +143,7 @@ export class SessionRuntimePool {
 
   /** Reserves synchronously, before model hydration or any view construction can yield. */
   acquire(identity: SessionIdentity, owner: SessionAttachmentOwner): { acquired: boolean; attachment: SessionAttachment } {
-    if (this.closing) throw new Error('Session runtime pool is shutting down');
+    if (this.disposal.started) throw new Error('Session runtime pool is shutting down');
     let record = (identity.conversationId ? this.conversations.get(identity.conversationId) : undefined)
       ?? (identity.draftSessionKey ? this.keys.get(identity.draftSessionKey) : undefined);
     if (record?.attachment) return { acquired: false, attachment: record.attachment };
@@ -298,15 +311,19 @@ export class SessionRuntimePool {
    * loads neither history nor provider resources; the session stays reachable by its conversation.
    */
   ensure(identity: SessionIdentity & { conversationId: string }): ChatSessionRuntime {
-    if (this.closing) throw new Error('Session runtime pool is shutting down');
+    if (this.disposal.started) throw new Error('Session runtime pool is shutting down');
     return (this.conversations.get(identity.conversationId) ?? this.create(identity)).runtime;
   }
 
   private create(identity: SessionIdentity): SessionRecord {
-    const runtime = this.deps.createRuntime(identity);
+    const runtime = this.deps.createRuntime(identity, id => {
+      if (!this.#isCurrent(record)) return;
+      if (this.conversations.has(id)) throw new Error('Conversation already owns a session runtime');
+      this.conversations.set(id, record);
+    });
     const record: SessionRecord = {
       runtime, status: readStatus(runtime),
-      attachment: null, eviction: null, retired: false, holds: 0, settledWaiters: [], viewedAt: 0,
+      attachment: null, eviction: null, retired: false, holds: 0, pendingTurnEnds: 0, settledWaiters: [], viewedAt: 0,
       freshness: { state: 'unknown' }, revisionRead: null, ownWorkCheck: null, revalidation: null,
       unsubscribe: () => undefined,
     };
@@ -319,6 +336,11 @@ export class SessionRuntimePool {
       void this.observeHydratedRevision(record);
     });
     const unsubscribeSignals = runtime.subscribeSignals(signal => {
+      if (signal.type === 'automatic-reply') {
+        // Several automatic replies can finish rendering in one uninterrupted busy period.
+        record.pendingTurnEnds++;
+        return;
+      }
       const conversationId = runtime.conversationId;
       if (conversationId) this.deps.onSessionSignal?.(conversationId, signal);
     });
@@ -360,12 +382,6 @@ export class SessionRuntimePool {
     const previous = record.status;
     const status = readStatus(record.runtime);
     const promoted = status.conversationId !== previous.conversationId;
-    if (promoted) {
-      const existing = status.conversationId ? this.conversations.get(status.conversationId) : undefined;
-      if (existing && existing !== record) throw new Error('Conversation already owns a session runtime');
-      if (previous.conversationId) this.conversations.delete(previous.conversationId);
-      if (status.conversationId) this.conversations.set(status.conversationId, record);
-    }
     record.status = status;
     // Streaming, usage and presentation changes leave session lists untouched.
     if (promoted) this.deps.onChanged();
@@ -376,7 +392,7 @@ export class SessionRuntimePool {
       this.observeNativeRevision(record, record.ownWorkCheck);
       record.ownWorkCheck = null;
     }
-    if (previous.isWorking && !status.isWorking && status.conversationId) this.deps.onSessionSettled?.(status.conversationId);
+    this.publishTurnEnds(record, previous);
     if (!status.isWorking) this.settleWaiters(record, true);
     if (record.retired) {
       if (this.isReleasable(record)) void this.disposeRecord(record).catch(error => this.deps.onError(error));
@@ -391,6 +407,19 @@ export class SessionRuntimePool {
       }
     }
     this.scheduleEviction(record);
+  }
+
+  private publishTurnEnds(record: SessionRecord, previous: SessionStatus): void {
+    const { conversationId, hasActiveTurn, hasPendingTurnWork } = record.status;
+    if (!conversationId) return;
+    if (previous.hasActiveTurn && !hasActiveTurn) record.pendingTurnEnds++;
+    if (hasPendingTurnWork) return;
+
+    // Preserve completions for work that settles without a foreground turn or visible reply.
+    const standalone = previous.hasPendingTurnWork && !hasActiveTurn;
+    const count = record.pendingTurnEnds || (standalone ? 1 : 0);
+    record.pendingTurnEnds = 0;
+    for (let index = 0; index < count; index++) this.deps.onTurnEnded?.(conversationId);
   }
 
   private scheduleEviction(record: SessionRecord): void {
@@ -412,7 +441,7 @@ export class SessionRuntimePool {
 
   private canEvict(record: SessionRecord): boolean {
     const { runtime } = record;
-    return this.#isCurrent(record) && !this.closing && !record.attachment
+    return this.#isCurrent(record) && !this.disposal.started && !record.attachment
       && runtime.isIdle && (!runtime.peekModel || runtime.peekModel.canEvict);
   }
 
@@ -465,7 +494,7 @@ export class SessionRuntimePool {
     record.unsubscribe();
     this.records.delete(record.runtime);
     this.keys.delete(record.runtime.sessionKey);
-    if (record.status.conversationId) this.conversations.delete(record.status.conversationId);
+    if (record.runtime.conversationId) this.conversations.delete(record.runtime.conversationId);
   }
 
   /**
@@ -474,7 +503,7 @@ export class SessionRuntimePool {
    */
   whenSettled(id: string): Promise<boolean> {
     const record = this.conversations.get(id);
-    if (this.closing) return Promise.resolve(false);
+    if (this.disposal.started) return Promise.resolve(false);
     if (!record?.runtime.isWorking) return Promise.resolve(true);
     return new Promise(resolve => record.settledWaiters.push(resolve));
   }
@@ -507,8 +536,7 @@ export class SessionRuntimePool {
   }
 
   beginShutdown(): void {
-    if (this.closing) return;
-    this.closing = true;
+    if (!this.disposal.begin()) return;
     for (const record of this.records.values()) {
       this.settleWaiters(record, false);
       record.runtime.beginShutdown();
@@ -517,14 +545,14 @@ export class SessionRuntimePool {
 
   dispose(): Promise<void> {
     this.beginShutdown();
-    return this.disposal ??= (async () => {
+    return this.disposal.run(async () => {
       const records = [...this.records.values()];
       const draining = [...this.draining];
       await Promise.allSettled(records.flatMap(record => record.eviction ? [record.eviction] : []));
       const results = await Promise.allSettled([...draining, ...records.map(record => this.disposeRecord(record))]);
       const failures = results.filter(result => result.status === 'rejected');
       if (failures.length) throw new AggregateError(failures.map(result => result.reason as unknown), 'Failed to drain session runtimes');
-    })();
+    });
   }
 
   /** The pool still owns this record; disposal or replacement ends it. */
@@ -534,6 +562,6 @@ export class SessionRuntimePool {
 
   /** Current and not fenced by plugin shutdown. */
   #isLive(record: SessionRecord): boolean {
-    return this.#isCurrent(record) && !this.closing;
+    return this.#isCurrent(record) && !this.disposal.started;
   }
 }

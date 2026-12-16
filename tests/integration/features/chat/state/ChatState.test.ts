@@ -107,19 +107,6 @@ describe('ChatState', () => {
     });
   });
 
-  describe('queued message', () => {
-    it('stores the queued message written by its single claimed owner', () => {
-      const chatState = new ChatState();
-      const queued = { content: 'queued', turnRequest: { text: 'queued' } };
-
-      const write = chatState.claimQueuedMessageWriter();
-      write(queued);
-
-      expect(chatState.queuedMessage).toBe(queued);
-      expect(() => chatState.claimQueuedMessageWriter()).toThrow('The queued message already has an owner.');
-    });
-  });
-
   describe('streaming DOM state', () => {
     it('stores currentContentEl', () => {
       const chatState = new ChatState();
@@ -137,7 +124,7 @@ describe('ChatState', () => {
 
     it('stores currentTextContent', () => {
       const chatState = new ChatState();
-      chatState.currentTextContent = 'hello';
+      chatState.response.appendText('hello');
       expect(chatState.currentTextContent).toBe('hello');
     });
 
@@ -145,7 +132,7 @@ describe('ChatState', () => {
       const chatState = new ChatState();
       const state: ThinkingBlockState = {
         wrapperEl: document.createElement('div'), contentEl: document.createElement('div'),
-        labelEl: document.createElement('span'), timerInterval: null, isExpanded: false,
+        labelEl: document.createElement('span'), content: { phase: 'final' }, isExpanded: false,
       };
       chatState.currentThinkingState = state;
       expect(chatState.currentThinkingState).toBe(state);

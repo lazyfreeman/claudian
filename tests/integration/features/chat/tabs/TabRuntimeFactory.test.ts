@@ -9,7 +9,7 @@ import { registerChatTestProvider } from '@test/helpers/features/chat/ChatProvid
 import { createClaudianView } from '@test/helpers/features/chat/ClaudianViewHarness';
 import { createProjectsFake, projectRecord } from '@test/helpers/features/chat/ProjectsFake';
 import { createSessionBrowserHost } from '@test/helpers/features/chat/SessionBrowserTestHarness';
-import { fireEvent, within } from '@testing-library/dom';
+import { fireEvent, waitFor, within } from '@testing-library/dom';
 import { App, Component, MarkdownRenderer, WorkspaceLeaf } from 'obsidian';
 import type { Mock, MockInstance } from 'vitest';
 
@@ -75,8 +75,8 @@ async function emitSessionEvent(event: ProviderSessionEvent, index = 0): Promise
 async function createPlugin(overrides: Omit<NonNullable<Parameters<typeof createChatFeatureHost>[0]>, 'fixture'> = {}) {
   let nextModelSelectionIntent = 0;
   const pool = new SessionRuntimePool({
-    createRuntime: identity => {
-      const runtime = createChatSessionRuntime(plugin, identity);
+    createRuntime: (identity, claim) => {
+      const runtime = createChatSessionRuntime(plugin, identity, claim);
       const coordinator = runtime.executionCoordinator;
       for (const method of ['execute', 'prepare', 'bindConversation', 'dispose', 'cancel', 'resolveForkSource'] as const) vi.spyOn(coordinator, method);
       coordinatorInstances.push(coordinator);
@@ -139,6 +139,7 @@ function createTabManager(
   const view = Object.assign(component, {
     getTabManager: vi.fn(),
     leaf: new WorkspaceLeaf(),
+    reveal: async () => undefined,
     ...viewOverrides,
   });
   return new TabManager(
@@ -464,20 +465,26 @@ describe('Tab provider execution ownership', () => {
   it('refreshes every provider control without starting command discovery', async () => {
     const getProviderCatalogConfig = vi.fn().mockReturnValue(null);
     const tab = await createTestTab(
-      { plugin: await createPlugin(), containerEl: document.createElement('div') },
+      { plugin: await createPlugin(), containerEl: document.body.createDiv() },
       { getProviderCatalogConfig },
     );
     const controls = [
-      tab.ui.modelSelector, tab.ui.effortSelector,
-      tab.ui.permissionToggle, tab.ui.serviceTierToggle,
+      tab.ui.modelSelector,
+      tab.ui.permissionToggle,
     ];
     const updates = controls.map((control) => vi.spyOn(control, 'updateDisplay'));
-    const optionRenders = [vi.spyOn(tab.ui.modelSelector, 'renderOptions')];
+    const ui = within(tab.dom.inputWrapper);
+    fireEvent.click(ui.getByRole('button', { name: /^Model:/ }));
+    expect(ui.getByRole('option', { name: 'Claude Alternate' })).toBeDefined();
+    const config = ProviderRegistry.getChatUIConfig('claude');
+    vi.mocked(config.getModelOptions).mockReturnValue([{ value: 'claude-default', label: 'Claude Default' }]);
     getProviderCatalogConfig.mockClear();
 
     tab.refreshProviderControls();
 
-    for (const spy of [...updates, ...optionRenders]) expect(spy).toHaveBeenCalled();
+    for (const spy of updates) expect(spy).toHaveBeenCalled();
+    expect(ui.getByRole('option', { name: 'Claude Default', selected: true })).toBeDefined();
+    expect(ui.queryByRole('option', { name: 'Claude Alternate' })).toBeNull();
     expect(getProviderCatalogConfig).not.toHaveBeenCalled();
   });
 
@@ -530,108 +537,45 @@ describe('Tab provider execution ownership', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it('lets later navigation override bottom auto-scroll intent', async () => {
-    const plugin = await createPlugin();
-    plugin.settings.keyboardNavigation = {
-      focusInputKey: 'i',
-      scrollDownKey: 's',
-      scrollUpKey: 'w',
-    };
-    const tab = await createTestTab({
-      plugin,
-      containerEl: document.createElement('div'),
-    });
-    Object.defineProperty(tab.dom.messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
-    Object.defineProperty(tab.dom.messagesEl, 'clientHeight', { configurable: true, value: 500 });
-    tab.dom.messagesEl.scrollTop = 100;
-    fireEvent.wheel(tab.dom.messagesEl, { deltaY: -100 });
-    tab.dom.messagesEl.scrollTo = vi.fn();
+  it.each(['top', 'directory', 'previous'] as const)('pauses before smooth %s navigation starts', async destination => {
+    const tab = await createTestTab({ plugin: await createPlugin(), containerEl: document.createElement('div') });
+    const { messagesEl, messagesWrapperEl } = tab.dom;
+    Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
+    Object.defineProperty(messagesEl, 'clientHeight', { configurable: true, value: 500 });
+    messagesEl.scrollTop = 500;
+    messagesEl.scrollTo = vi.fn();
+    const prompt = messagesEl.createDiv({ cls: 'claudian-message-user' });
+    prompt.setAttribute('data-toc-title', 'Prompt');
+    const click = (selector: string) => messagesWrapperEl.querySelector<HTMLElement>(selector)!.click();
 
-    const bottomButton = tab.dom.messagesWrapperEl.querySelector<HTMLElement>(
-      '.claudian-nav-btn-bottom',
-    )!;
-    bottomButton?.click();
+    expect(followsGrowth(messagesEl)).toBe(true);
+    if (destination === 'directory') {
+      click('.claudian-nav-btn-toc');
+      click('.claudian-nav-toc-item');
+    } else click(destination === 'top' ? '.claudian-nav-btn-top' : '.claudian-nav-btn-prev');
+    expect(messagesEl.scrollTo).toHaveBeenCalled();
+    fireEvent.wheel(messagesEl, { deltaY: 120 });
+    fireEvent.scroll(messagesEl);
+    expect(followsGrowth(messagesEl)).toBe(false);
+    click('.claudian-nav-btn-bottom');
+    expect(followsGrowth(messagesEl)).toBe(false);
+  });
 
-    expect(bottomButton).not.toBeNull();
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    fireEvent.scroll(tab.dom.messagesEl);
-
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    tab.dom.messagesEl.scrollTop = 500;
-    fireEvent.scroll(tab.dom.messagesEl);
-    Object.defineProperty(tab.dom.messagesEl, 'scrollHeight', { configurable: true, value: 1_200 });
-    fireEvent.scroll(tab.dom.messagesEl);
-
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    const sidebar = tab.dom.messagesWrapperEl.querySelector<HTMLElement>('.claudian-nav-sidebar')!;
-    // Top moves away; with no prompt to step to, Previous and Next do not move the reader.
-    for (const [buttonIndex, follows] of [[0, false], [1, true], [3, true]] as const) {
-      bottomButton?.click();
-      sidebar?.querySelectorAll<HTMLElement>('button')[buttonIndex]?.click();
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(follows);
-    }
-
-    const userMessage = tab.dom.messagesEl.createDiv({ cls: 'claudian-message-user' });
-    userMessage.setAttribute('data-toc-title', 'Prompt');
-    const messageControl = userMessage.createEl('button');
-    bottomButton?.click();
-    sidebar?.querySelectorAll<HTMLElement>('button')[2]?.click();
-    tab.dom.messagesWrapperEl.querySelector<HTMLElement>('.claudian-nav-toc-item')?.click();
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.keyDown(messageControl, {key: 'w', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false});
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.keyDown(messageControl, {key: 'PageUp', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false});
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.pointerDown(tab.dom.messagesEl, { clientX: 250 });
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    fireEvent.touchStart(userMessage);
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    fireEvent.touchMove(userMessage);
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.keyDown(messageControl, {key: ' ', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false});
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    fireEvent.pointerMove(tab.dom.messagesEl, { buttons: 1 });
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-    bottomButton?.click();
-    Object.defineProperty(tab.dom.messagesEl, 'offsetWidth', { value: 506, configurable: true });
-    Object.defineProperty(tab.dom.messagesEl, 'clientWidth', { value: 500, configurable: true });
-    tab.dom.messagesEl.getBoundingClientRect = vi.fn().mockReturnValue({
-      bottom: 500,
-      height: 500,
-      left: 0,
-      right: 506,
-      top: 0,
-      width: 506,
-      x: 0,
-      y: 0,
-      toJSON: vi.fn(),
-    });
-    fireEvent(tab.dom.messagesEl, new MouseEvent('pointerdown', { bubbles: true, clientX: 503 }));
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.keyDown(messageControl, {key: 'Home', altKey: false, ctrlKey: true, metaKey: false, shiftKey: false});
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-    bottomButton?.click();
-    fireEvent.wheel(tab.dom.messagesEl, {});
-
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
+  it('keeps following through interactions that do not scroll the transcript upward', async () => {
+    const tab = await createTestTab({ plugin: await createPlugin(), containerEl: document.createElement('div') });
+    const { messagesEl } = tab.dom;
+    Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
+    Object.defineProperty(messagesEl, 'clientHeight', { configurable: true, value: 500 });
+    messagesEl.scrollTop = 500;
+    fireEvent.scroll(messagesEl);
+    const control = messagesEl.createEl('button');
+    fireEvent.pointerDown(messagesEl, { clientX: 250 });
+    fireEvent.touchStart(control);
+    fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.pointerMove(messagesEl, { buttons: 1 });
+    fireEvent.wheel(messagesEl, { deltaY: 120 });
+    fireEvent.wheel(messagesEl, { deltaX: 120 });
+    expect(followsGrowth(messagesEl)).toBe(true);
   });
 
   describe('waiting indicator around an earlier turn question', () => {
@@ -691,99 +635,25 @@ describe('Tab provider execution ownership', () => {
     });
   });
 
-  it('keeps auto-scroll disabled when bottom navigation is used with the setting off', async () => {
+  it.each(['off', 'always'] as const)('handles the bottom arrow during streaming in %s mode', async mode => {
     const plugin = await createPlugin();
-    plugin.settings.enableAutoScroll = false;
-    const tab = await createTestTab({
-      plugin,
-      containerEl: document.createElement('div'),
-    });
-    fireEvent.wheel(tab.dom.messagesEl, { deltaY: -100 });
-    tab.dom.messagesEl.scrollTo = vi.fn();
+    plugin.settings.autoScrollMode = mode;
+    const tab = await createTestTab({ plugin, containerEl: document.createElement('div') });
+    const { messagesEl, messagesWrapperEl } = tab.dom;
+    Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
+    Object.defineProperty(messagesEl, 'clientHeight', { configurable: true, value: 500 });
+    messagesEl.scrollTo = vi.fn();
+    messagesEl.scrollTop = 500;
+    fireEvent.scroll(messagesEl);
+    fireEvent.wheel(messagesEl, { deltaY: -100 });
+    messagesEl.scrollTop = 400;
+    fireEvent.scroll(messagesEl);
+    expect(followsGrowth(messagesEl)).toBe(false);
 
-    tab.dom.messagesWrapperEl.querySelector<HTMLElement>('.claudian-nav-btn-bottom')?.click();
+    fireEvent.click(within(messagesWrapperEl).getByRole('button', { name: t('chat.navigation.scrollToBottom') }));
 
-    expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-  });
-
-  it('re-arms auto-scroll when a streaming user manually returns to the bottom', async () => {
-    vi.useFakeTimers();
-    try {
-      const tab = await createTestTab({
-        plugin: await createPlugin(),
-        containerEl: document.createElement('div'),
-      });
-      holdResponse(tab.session.runtime.turns);
-      Object.defineProperty(tab.dom.messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
-      Object.defineProperty(tab.dom.messagesEl, 'clientHeight', { configurable: true, value: 500 });
-      tab.dom.messagesEl.scrollTop = 500;
-
-      fireEvent.wheel(tab.dom.messagesEl, {});
-      tab.dom.messagesEl.scrollTop = 250;
-      fireEvent.scroll(tab.dom.messagesEl);
-
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-
-      tab.dom.messagesEl.scrollTop = 500;
-      fireEvent.scroll(tab.dom.messagesEl);
-
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps auto-scroll armed during downward wheel momentum at the bottom', async () => {
-    vi.useFakeTimers();
-    try {
-      const tab = await createTestTab({
-        plugin: await createPlugin(),
-        containerEl: document.createElement('div'),
-      });
-      holdResponse(tab.session.runtime.turns);
-      Object.defineProperty(tab.dom.messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
-      Object.defineProperty(tab.dom.messagesEl, 'clientHeight', { configurable: true, value: 500 });
-      tab.dom.messagesEl.scrollTop = 250;
-      fireEvent.wheel(tab.dom.messagesEl, { deltaY: -100 });
-
-      fireEvent.wheel(tab.dom.messagesEl, {deltaY: 120});
-      tab.dom.messagesEl.scrollTop = 500;
-      fireEvent.scroll(tab.dom.messagesEl);
-
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-
-      for (let index = 0; index < 3; index++) {
-        fireEvent.wheel(tab.dom.messagesEl, {deltaY: 120});
-      }
-
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not let a pending bottom re-arm override newer navigation', async () => {
-    vi.useFakeTimers();
-    try {
-      const tab = await createTestTab({
-        plugin: await createPlugin(),
-        containerEl: document.createElement('div'),
-      });
-      Object.defineProperty(tab.dom.messagesEl, 'scrollHeight', { configurable: true, value: 1_000 });
-      Object.defineProperty(tab.dom.messagesEl, 'clientHeight', { configurable: true, value: 500 });
-      tab.dom.messagesEl.scrollTop = 500;
-      tab.dom.messagesEl.scrollTo = vi.fn();
-      fireEvent.wheel(tab.dom.messagesEl, { deltaY: -100 });
-
-      fireEvent.scroll(tab.dom.messagesEl);
-      tab.dom.messagesWrapperEl.querySelector<HTMLElement>('.claudian-nav-btn-top')?.click();
-      fireEvent.wheel(tab.dom.messagesEl, {deltaY: 120});
-      vi.advanceTimersByTime(150);
-
-      expect(followsGrowth(tab.dom.messagesEl)).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
+    // New output can arrive before the smooth scroll reaches its original target.
+    expect(followsGrowth(messagesEl)).toBe(mode === 'always');
   });
 
   it('releases the renderer file-link, session-link, embedded-image and agent-card listeners during tab teardown', async () => {
@@ -863,9 +733,7 @@ describe('Tab provider execution ownership', () => {
       expect(tab?.ui.fileContextManager).not.toBeNull();
       expect(tab?.ui.imageContextManager).not.toBeNull();
       expect(tab?.ui.modelSelector).not.toBeNull();
-      expect(tab?.ui.effortSelector).not.toBeNull();
       expect(tab?.ui.permissionToggle).not.toBeNull();
-      expect(tab?.ui.serviceTierToggle).not.toBeNull();
       expect(tab?.ui.composerDropdown).not.toBeNull();
       expect(tab?.ui.contextUsageMeter).not.toBeNull();
       const contentChildren = Array.from(tab!.dom.contentEl.children);
@@ -1351,6 +1219,33 @@ describe('Tab provider execution ownership', () => {
     expect(plugin.settings.lastSelectedChatModel).toBeNull();
   });
 
+  it('keeps the last pick across provider tabs while the first provider switch is pending', async () => {
+    const startup = deferred();
+    const plugin = await createPlugin({ settings: { providerConfigs: { codex: { enabled: true } } } });
+    const tab = await createTestTab({ plugin, containerEl: document.body.createDiv() }, {
+      onProviderChanged: () => startup.promise,
+    });
+    const ui = within(tab.dom.inputWrapper);
+    const pick = (provider: string, model: string) => {
+      fireEvent.click(ui.getByRole('tab', { name: provider }));
+      fireEvent.click(ui.getByRole('option', { name: model }));
+    };
+    fireEvent.click(ui.getByRole('button', { name: /^Model:/ }));
+    try {
+      pick('Codex', 'Codex');
+      expect(tab.providerId).toBe('codex');
+      pick('Claude Code', 'Claude Default');
+      pick('Codex', 'Codex');
+    } finally {
+      startup.resolve();
+    }
+    await waitFor(() => expect(plugin.settings.lastSelectedChatModel).toEqual({
+      providerId: 'codex', model: 'codex-default',
+    }));
+    expect(tab.providerId).toBe('codex');
+    expect(ui.getByRole('button', { name: /^Change model \(Codex\)/ })).toBe(document.activeElement);
+  });
+
   it('does not seed an uninitialized provider after overlapping same-provider choices fail', async () => {
     registerChatTestProvider('codex', { models: [{ label: 'Codex First', value: 'codex-first' }, { label: 'Codex Latest', value: 'codex-latest' }] });
     let rejectCodexSwitch!: (error: Error) => void;
@@ -1522,7 +1417,6 @@ describe('Tab provider execution ownership', () => {
     expect(ensureInitialized).toHaveBeenCalledWith(
       plugin.providerHost,
       'claude',
-      'session-execution',
     );
     expect(coordinator.bindConversation).toHaveBeenCalledWith({
       conversationId: 'conversation-1',
@@ -1670,17 +1564,20 @@ describe('Tab provider execution ownership', () => {
     });
     const selectionController = tab.controllers.composerSelections['editor'];
     assert(selectionController instanceof SelectionController);
+    // Seed the selection so the initial capture cannot claim the preview before removal.
     selectionController['storedSelection'] = {
+      kind: 'preview',
+      domRanges: [],
+      highlightGate: null,
+      handoffUntil: null,
       lineCount: 1,
       notePath: 'note.md',
       selectedText: 'draft context',
     };
     selectionController['updateIndicator']();
 
-    const removeButton = tab.dom.contextRowEl.querySelector<HTMLElement>(
-      '.claudian-context-chip-remove',
-    )!;
-    fireEvent.click(removeButton);
+    expect(tab.session.isUserClaimed).toBe(false);
+    fireEvent.click(within(tab.dom.contextRowEl).getByRole('button', { name: 'Remove 1 line selected' }));
 
     expect(tab.lifecycleState).toBe('provisional');
     expect(tab.session.isUserClaimed).toBe(true);
@@ -2188,9 +2085,7 @@ describe('Tab provider execution ownership', () => {
   });
 
   /** A tab whose main turn runs with a reply that already carries its native id, after one settled reply. */
-  async function startForkSourceTurn(forkMode: 'checkpoint' | 'full-session') {
-    const capabilities = ProviderRegistry.getCapabilities('claude');
-    vi.spyOn(ProviderRegistry, 'getCapabilities').mockReturnValue({ ...capabilities, forkMode });
+  async function startForkSourceTurn() {
     const conversation = { ...createConversation(), messages: [
       { id: 'user-a', role: 'user', content: 'A', timestamp: 1, userMessageId: 'native-user-a' },
       { id: 'assistant-a', role: 'assistant', content: 'reply A', timestamp: 2, assistantMessageId: 'assistant-a' },
@@ -2226,7 +2121,7 @@ describe('Tab provider execution ownership', () => {
   }
 
   it('forks a settled reply at its checkpoint while a main turn runs, but never the running reply', async () => {
-    const { forkRequest, plugin, runningReplyId, tab } = await startForkSourceTurn('checkpoint');
+    const { forkRequest, plugin, runningReplyId, tab } = await startForkSourceTurn();
     const forkButtons = within(tab.dom.messagesEl).getAllByRole('button', { name: t('chat.fork.ariaLabel') });
     expect(forkButtons).toHaveLength(1);
     forkButtons[0].click();
@@ -2237,15 +2132,6 @@ describe('Tab provider execution ownership', () => {
     // The running reply shows no fork action, and a request for it is refused.
     await handleForkRequest(liveForkOwner(tab), plugin, runningReplyId, forkRequest, () => true);
     expect(forkRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it('refuses a full-session fork while a main turn runs', async () => {
-    const { forkRequest, plugin, runningReplyId, tab } = await startForkSourceTurn('full-session');
-    // The whole native session is still being written, so no reply offers or accepts a fork.
-    expect(within(tab.dom.messagesEl).queryAllByRole('button', { name: t('chat.fork.ariaLabel') })).toHaveLength(0);
-    await handleForkRequest(liveForkOwner(tab), plugin, 'assistant-a', forkRequest, () => true);
-    await handleForkRequest(liveForkOwner(tab), plugin, runningReplyId, forkRequest, () => true);
-    expect(forkRequest).not.toHaveBeenCalled();
   });
 
   it('drops a fork resolved after its source runtime begins closing', async () => {

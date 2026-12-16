@@ -8,7 +8,6 @@ import type {
   ChatStateCallbacks,
   ChatStateData,
   PendingToolCall,
-  QueuedMessage,
   StreamingThinkingBlock,
   TabAttention,
   TabReviewOutcome,
@@ -31,10 +30,8 @@ function createInitialState(): ChatStateData {
     messages: [],
     isRewinding: false,
     currentConversationId: null,
-    queuedMessage: null,
     currentContentEl: null,
-    currentTextEl: null,
-    currentThinkingState: null,
+    presentedBlock: null,
     queueIndicatorEl: null,
     toolCallElements: new Map(),
     writeEditStates: new Map(),
@@ -66,8 +63,8 @@ export class ChatState {
 
   #conversationRevision = 0;
   #savedConversationRevision = 0;
+  // The last published edge and the one-time transition writer claim outlive individual turns.
   #wasStreaming = false;
-  #queuedMessageClaimed = false;
   #transitionWriterClaimed = false;
 
   constructor(
@@ -254,21 +251,6 @@ export class ChatState {
   }
 
   // ============================================
-  // Queued Message
-  // ============================================
-
-  get queuedMessage(): QueuedMessage | null {
-    return this.state.queuedMessage;
-  }
-
-  /** The tab's turn queue is the single writer; a second claim is a wiring error. */
-  claimQueuedMessageWriter(): (value: QueuedMessage | null) => void {
-    if (this.#queuedMessageClaimed) throw new Error('The queued message already has an owner.');
-    this.#queuedMessageClaimed = true;
-    return value => { this.state.queuedMessage = value; };
-  }
-
-  // ============================================
   // Streaming DOM State
   // ============================================
 
@@ -281,35 +263,31 @@ export class ChatState {
   }
 
   get currentTextEl(): HTMLElement | null {
-    return this.state.currentTextEl;
+    const block = this.state.presentedBlock;
+    return block?.kind === 'text' ? block.el : null;
   }
 
   set currentTextEl(value: HTMLElement | null) {
-    this.state.currentTextEl = value;
+    if (value) this.state.presentedBlock = { kind: 'text', el: value };
+    else if (this.state.presentedBlock?.kind === 'text') this.state.presentedBlock = null;
   }
 
   get currentTextContent(): string {
     return this.response.text;
   }
 
-  set currentTextContent(value: string) {
-    this.response.text = value;
-  }
-
   get currentThinkingBlock(): StreamingThinkingBlock | null {
     return this.response.thinking;
   }
 
-  set currentThinkingBlock(value: StreamingThinkingBlock | null) {
-    this.response.thinking = value;
-  }
-
   get currentThinkingState(): ThinkingBlockState | null {
-    return this.state.currentThinkingState;
+    const block = this.state.presentedBlock;
+    return block?.kind === 'thinking' ? block.state : null;
   }
 
   set currentThinkingState(value: ThinkingBlockState | null) {
-    this.state.currentThinkingState = value;
+    if (value) this.state.presentedBlock = { kind: 'thinking', state: value };
+    else if (this.state.presentedBlock?.kind === 'thinking') this.state.presentedBlock = null;
   }
 
   get queueIndicatorEl(): HTMLElement | null {
@@ -390,8 +368,7 @@ export class ChatState {
   detachPresentation(): void {
     cleanupThinkingBlock(this.currentThinkingState);
     this.currentContentEl = null;
-    this.currentTextEl = null;
-    this.currentThinkingState = null;
+    this.state.presentedBlock = null;
     this.queueIndicatorEl = null;
     this.toolCallElements.clear();
     this.writeEditStates.clear();
@@ -402,11 +379,7 @@ export class ChatState {
     this.response.reset();
     cleanupThinkingBlock(this.currentThinkingState);
     this.currentContentEl = null;
-    this.currentTextEl = null;
-    this.currentTextContent = '';
-    this.currentThinkingBlock = null;
-    this.currentThinkingState = null;
-    this.responseStartTime = null;
+    this.state.presentedBlock = null;
   }
 
   #onTurnActivityChanged(): void {

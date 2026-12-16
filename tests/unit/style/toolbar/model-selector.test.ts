@@ -24,8 +24,7 @@ describe('Toolbar popover styles', () => {
           <button type="button" class="claudian-toolbar-chip claudian-model-btn">
             <span class="claudian-toolbar-chip-primary claudian-model-label">Sonnet</span>
             <span class="claudian-toolbar-chip-secondary claudian-thinking-current">High</span>
-            <span class="claudian-toolbar-chip-secondary claudian-service-tier-indicator"></span>
-            <span class="claudian-toolbar-chip-chevron"></span>
+            <span class="claudian-toolbar-chip-secondary claudian-service-tier-indicator"><span><svg></svg></span></span>
           </button>
           <div class="claudian-toolbar-popover claudian-model-popover" data-popover="model">
             <div class="claudian-model-column claudian-model-providers" role="tablist">
@@ -44,17 +43,17 @@ describe('Toolbar popover styles', () => {
               <button type="button" role="option" aria-selected="false" class="claudian-toolbar-popover-option claudian-model-option">
                 <span class="claudian-toolbar-popover-option-label">Opus</span>
               </button>
-            </div>
-            <div class="claudian-model-column claudian-model-parts">
-              <div class="claudian-toolbar-popover-section claudian-thinking-selector">
-                <button type="button" role="option" aria-selected="true" class="claudian-toolbar-popover-option claudian-thinking-level selected">
-                  <span class="claudian-toolbar-popover-option-label">High</span>
-                </button>
-              </div>
-              <div class="claudian-toolbar-popover-section claudian-service-tier-toggle">
-                <button type="button" role="switch" aria-checked="true" class="claudian-toolbar-popover-option claudian-toolbar-popover-switch-row">
-                  <span class="claudian-toggle-switch active"></span>
-                </button>
+              <div class="claudian-model-config">
+                <button type="button" class="claudian-config-button claudian-config-tier is-active" role="switch" aria-checked="true"></button>
+                <div class="claudian-config-effort">High</div>
+                <div class="claudian-config-controls">
+                  <div class="claudian-effort-range">
+                    <input type="range" class="claudian-effort-slider">
+                    <div class="claudian-effort-track"><div class="claudian-effort-fill"></div></div>
+                    <div class="claudian-effort-thumb"></div>
+                  </div>
+                  <button type="button" class="claudian-config-button claudian-config-infinity" aria-pressed="true"></button>
+                </div>
               </div>
             </div>
           </div>
@@ -106,9 +105,9 @@ describe('Toolbar popover styles', () => {
     }
   });
 
-  it('flips each chip chevron to point up while its menu is open above it', () => {
+  it('flips the permission chip chevron to point up while its menu is open above it', () => {
     const toolbar = renderToolbar();
-    for (const button of Array.from(toolbar.querySelectorAll<HTMLElement>('button.claudian-toolbar-chip'))) {
+    for (const button of Array.from(toolbar.querySelectorAll<HTMLElement>('.claudian-permission-toggle button.claudian-toolbar-chip'))) {
       const chevron = button.querySelector('.claudian-toolbar-chip-chevron')!;
       expect(['', 'none']).toContain(style(chevron).transform);
       button.setAttribute('aria-expanded', 'true');
@@ -178,14 +177,14 @@ describe('Toolbar popover styles', () => {
       buttonModel: color('.claudian-model-label'),
       buttonReasoning: color('.claudian-thinking-current'),
       buttonFastMode: color('.claudian-service-tier-indicator'),
-      level: color('.claudian-thinking-level.selected'),
+      level: color('.claudian-config-effort'),
       permission: color('.claudian-permission-label'),
     }).toEqual({
       buttonModel: 'var(--text-normal)',
       buttonReasoning: 'var(--text-muted)',
       // The zap only shows while fast mode is on, so it reads as an active state, not a muted detail.
       buttonFastMode: 'var(--text-normal)',
-      level: 'var(--text-normal)',
+      level: 'var(--claudian-effort-label)',
       permission: 'var(--text-normal)',
     });
 
@@ -196,6 +195,23 @@ describe('Toolbar popover styles', () => {
       buttonFastMode: color('.claudian-service-tier-indicator'),
     }).toEqual({ buttonReasoning: 'var(--text-muted)', buttonFastMode: 'var(--text-normal)' });
   });
+
+  it.each(['claudian-container', 'claudian-inline-menu-layer'])(
+    'uses Claude orange for effort only while Claude is active in %s',
+    (surface) => {
+      const toolbar = renderToolbar();
+      const host = document.body.appendChild(document.createElement('div'));
+      host.className = surface;
+      host.appendChild(toolbar);
+      const menu = toolbar.querySelector('.claudian-model-popover')!;
+      const accents = () => ['--claudian-effort-label', '--claudian-effort-fill']
+        .map(token => style(menu).getPropertyValue(token).trim());
+      host.dataset.provider = 'claude';
+      expect(accents()).toEqual(['var(--claudian-brand-claude)', 'var(--claudian-brand-claude)']);
+      host.dataset.provider = 'codex';
+      expect(accents()).toEqual(['#79bcff', '#0a84ff']);
+    },
+  );
 
   it.each(['claude', 'codex', 'opencode', 'pi', 'grok', 'deepseek'])(
     'gives the %s provider tab its own brand colour for its icon',
@@ -246,13 +262,51 @@ describe('Toolbar popover styles', () => {
 
   it('shows fast mode on in its own amber, not the provider brand', () => {
     const toolbar = renderToolbar();
-    const track = style(toolbar.querySelector('.claudian-toggle-switch.active')!);
-    const row = style(toolbar.querySelector('.claudian-toolbar-popover-switch-row')!);
-    const surfaces = [track.background, track.backgroundColor, row.background, row.backgroundColor].join(' ');
-    expect(surfaces).not.toContain('claudian-brand');
-    expect(track.background || track.backgroundColor).toBe('var(--claudian-fast-mode)');
-    expect(row.background).toContain('var(--claudian-fast-mode)');
-    // The switch row has no border of its own.
-    expect(['', '0', '0px']).toContain(row.borderWidth || row.borderTopWidth);
+    expect(style(toolbar.querySelector('.claudian-config-tier')!).color).toBe('var(--claudian-fast-mode)');
+  });
+
+  it('shows Persistent in the Ultra violet on the button and in the panel, with the fast-mode zap filled on the button', () => {
+    const toolbar = renderToolbar();
+    const effort = toolbar.querySelector<HTMLElement>('.claudian-thinking-current')!;
+    const panel = toolbar.querySelector<HTMLElement>('.claudian-model-config')!;
+    const readout = panel.querySelector('.claudian-config-effort')!;
+    for (const level of ['sparkles', 'infinity']) {
+      effort.dataset.effort = panel.dataset.effort = level;
+      expect({ button: style(effort).color, panel: style(readout).color })
+        .toEqual({ button: 'var(--claudian-effort-violet)', panel: 'var(--claudian-effort-violet)' });
+    }
+    expect(style(toolbar.querySelector('.claudian-service-tier-indicator svg')!).fill).toBe('currentColor');
+  });
+
+  it('keeps the thumb without a glow at Ultra', () => {
+    const panel = renderToolbar().querySelector<HTMLElement>('.claudian-model-config')!;
+    const thumb = panel.querySelector('.claudian-effort-thumb')!;
+    const plain = style(thumb).boxShadow;
+    panel.dataset.effort = 'sparkles';
+    expect(style(thumb).boxShadow).toBe(plain);
+  });
+
+  it('merges the bar and the persistent toggle into one pill and returns to the slider position on exit', () => {
+    const panel = renderToolbar().querySelector<HTMLElement>('.claudian-model-config')!;
+    const track = panel.querySelector('.claudian-effort-track')!;
+    const fill = panel.querySelector('.claudian-effort-fill')!;
+    const thumb = panel.querySelector('.claudian-effort-thumb')!;
+    const slider = panel.querySelector('.claudian-effort-slider')!;
+    const toggle = panel.querySelector('.claudian-config-infinity')!;
+    // The toggle stays clickable above the slider and the track that runs under it.
+    expect(style(toggle).position).toBe('relative');
+    expect(Number(style(toggle).zIndex)).toBeGreaterThan(Number(style(slider).zIndex));
+
+    panel.dataset.effort = 'infinity';
+    expect(style(fill).width).toBe('100%');
+    const extended = style(track).right;
+    expect(extended).toMatch(/^calc\(-/);
+    // The toggle takes the thumb's place at the end of the pill.
+    expect(style(thumb).opacity).toBe('0');
+    delete panel.dataset.effort;
+    expect(style(fill).width).toBe('var(--effort-position)');
+    expect(style(track).right).not.toBe(extended);
+    expect(style(thumb).opacity).not.toBe('0');
+    expect(style(thumb).left).toBe('var(--effort-position)');
   });
 });

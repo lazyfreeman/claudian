@@ -7,7 +7,6 @@ import { axe } from '@test/helpers/accessibility';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
 
 import { ProviderChatOptionsReconciler } from '@/app/settings/ProviderChatOptionsReconciler';
-import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { ProviderSettingsCoordinator } from '@/core/providers/ProviderSettingsCoordinator';
 import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
 import { registerProviderModules } from '@/core/providers/registerProviderModules';
@@ -46,7 +45,7 @@ it.each([false, true])('updates an open command menu while preserving focus and 
   const catalog = new OpencodeCommandCatalog();
   ProviderWorkspaceRegistry.clear();
   ProviderWorkspaceRegistry.register('opencode', { initialize: async () => ({ commandCatalog: catalog, commandLoader: new OpencodeCommandLoader(service) }) });
-  await ProviderWorkspaceRegistry.ensureInitialized(host, 'opencode', 'command-picker');
+  await ProviderWorkspaceRegistry.ensureInitialized(host, 'opencode');
   const tab = { id: 'tab', draftModel: 'opencode:deepseek/chat', providerId: 'opencode', conversationId: null, lifecycleState: 'ready', executionCoordinator: { getCommandSnapshot: () => undefined } } as unknown as AssembledTabRuntime;
   let alive = true;
   let activeTabId = tab.id;
@@ -54,7 +53,7 @@ it.each([false, true])('updates an open command menu while preserving focus and 
     getTab: () => tab, getAllTabs: () => [tab], getActiveTabId: () => activeTabId,
     isTabAlive: () => alive, isTabStateMutable: () => alive, isDestroyed: () => !alive,
   } as unknown as TabMembershipView;
-  const chatHost = { providerHost: host, settings: host.settings, getCommittedSettings: () => host.settings } as ChatFeatureHost;
+  const chatHost = { providerHost: host, settings: host.settings } as ChatFeatureHost;
   const discovery = new TabCommandDiscovery(chatHost, membership);
   discovery.registerTab(tab.id);
   const provider = discovery.getProviderCatalogConfig(tab)!;
@@ -74,8 +73,7 @@ it.each([false, true])('updates an open command menu while preserving focus and 
     state: { usage: null },
     ui: {
       composerDropdown: controller, promptSuggestion: { discard: () => undefined },
-      modelSelector: { updateDisplay: () => undefined, renderOptions: () => undefined },
-      effortSelector: { updateDisplay: () => undefined }, serviceTierToggle: { updateDisplay: () => undefined },
+      modelSelector: { updateDisplay: () => undefined },
       permissionToggle: { updateDisplay: () => undefined, setVisible: () => undefined },
       imageContextManager: { setEnabled: () => undefined }, contextUsageMeter: { update: () => undefined },
     },
@@ -85,8 +83,8 @@ it.each([false, true])('updates an open command menu while preserving focus and 
   otherTab.addEventListener('click', () => { deactivateTab(tab); activeTabId = 'other'; });
   let reconciliation = Promise.resolve();
   const reconciler = new ProviderChatOptionsReconciler({
-    settings: { mutateConditionally: host.mutateSettingsConditionally },
-    providers: ProviderRegistry, providerSettings: ProviderSettingsCoordinator,
+    settings: { mutateConditionally: mutation => host.mutateSettingsConditionally(mutation) },
+    providerSettings: ProviderSettingsCoordinator,
     reconcileConversationModels: async () => [], onSettingsReconciled: () => undefined, onConversationsChanged: () => undefined,
     onReconciled: () => { onProviderAvailabilityChanged(tab, chatHost); },
   });

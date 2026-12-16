@@ -1,6 +1,4 @@
 import { StartupProfiler } from '../../core/performance/StartupProfiler';
-import { DEFAULT_CHAT_PROVIDER_ID } from '../../core/providers/types';
-import type { Conversation, ConversationMetadataSnapshot, SessionMetadata } from '../../core/types';
 import type {
   SessionMetadataReader,
   SessionMetadataReadResult,
@@ -16,6 +14,11 @@ export interface SessionMetadataLoaderOptions {
   onAllMetadataLoaded?(): void;
 }
 
+type MetadataScan =
+  | { phase: 'pending' | 'incomplete' | 'complete' }
+  | { phase: 'scheduled'; timer: number }
+  | { phase: 'loading' | 'compacting'; promise: Promise<void> };
+
 /**
  * Loads session metadata for the conversation repository: the deferred
  * background scan after layout and on-demand loading of individual
@@ -25,46 +28,36 @@ export class SessionMetadataLoader {
   /** Set once disposal stops admission. */
   private disposal: Promise<void> | null = null;
   private readonly requestedLoads = new Set<Promise<void>>();
-  /** The background scan has not started; disposal also cancels it. */
-  private pendingScan = true;
-  private loadedAll = false;
-  private scheduledLoadTimer: number | null = null;
-  private remainingLoad: Promise<void> | null = null;
+  // Individual reads may run alongside the scan. Disposal joins both.
+  private scan: MetadataScan = { phase: 'pending' };
 
   constructor(private readonly options: SessionMetadataLoaderOptions) {}
 
   get hasLoadedAll(): boolean {
-    return this.loadedAll;
+    return this.scan.phase === 'compacting' || this.scan.phase === 'complete';
   }
 
   scheduleRemainingLoad(): void {
-    if (!this.pendingScan || this.isStopped()) {
-      return;
-    }
+    if (this.scan.phase !== 'pending' || this.isStopped()) return;
 
-    const schedule = (): void => {
-      if (!this.pendingScan || this.isStopped()) {
-        return;
-      }
-      this.scheduledLoadTimer = window.setTimeout(() => {
-        this.scheduledLoadTimer = null;
+    this.options.whenLayoutReady(() => {
+      if (this.scan.phase !== 'pending' || this.isStopped()) return;
+      const timer = window.setTimeout(() => {
         void this.startRemainingLoad().catch(() => undefined);
       }, 0);
-    };
-
-    this.options.whenLayoutReady(schedule);
+      this.scan = { phase: 'scheduled', timer };
+    });
   }
 
   /** Stop admission synchronously and join already-admitted repository operations. */
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal;
-    this.pendingScan = false;
-    if (this.scheduledLoadTimer !== null) {
-      window.clearTimeout(this.scheduledLoadTimer);
-      this.scheduledLoadTimer = null;
+    if (this.scan.phase === 'scheduled') {
+      window.clearTimeout(this.scan.timer);
+      this.scan = { phase: 'incomplete' };
     }
     this.disposal = Promise.allSettled([
-      this.remainingLoad,
+      'promise' in this.scan ? this.scan.promise : undefined,
       ...this.requestedLoads,
     ]).then(() => undefined);
     return this.disposal;
@@ -77,41 +70,11 @@ export class SessionMetadataLoader {
   private async loadRemaining(): Promise<void> {
     if (this.isStopped()) return;
     const { conversations } = this.options;
-    const addedConversations: ConversationMetadataSnapshot[] = [];
-    let didChangeConversationList = false;
-    const publishBatch = (records: SessionMetadataReadResult[]): void => {
-      if (this.isStopped() || records.length === 0) return;
-
-      const recoverySources = records.map(({ metadata }) => (
-        this.createShell(metadata)
-      ));
-      const publishable = records
-        .map(record => ({
-          conversation: this.createShell(record.metadata),
-          source: record.source,
-        }))
-        .filter(({ conversation }) => (
-          conversations.isSelectedModelPublicationSafe(conversation)
-        ));
-      const shells = publishable.map(({ conversation }) => conversation);
-      const publishedIds = new Set(shells.map(({ id }) => id));
-      const added = conversations.mergeMetadataConversations(
-        shells,
-        new Map(publishable.map(({ conversation, source }) => [
-          conversation.id,
-          source,
-        ])),
-      );
-      conversations.registerHistoricalModelRecoverySources(
-        recoverySources.filter(({ id }) => publishedIds.has(id)),
-      );
-      if (added.length === 0) return;
-
-      addedConversations.push(...added);
-      didChangeConversationList = true;
-    };
+    const publication = conversations.beginMetadataScan();
     const scan = await this.options.sessions.scan({
-      onBatch: publishBatch,
+      onBatch: records => {
+        if (!this.isStopped()) publication.publishBatch(records);
+      },
     });
     if (this.isStopped()) {
       return;
@@ -122,56 +85,11 @@ export class SessionMetadataLoader {
       'invalid-session-metadata-count',
       scan.invalidMetadataCount,
     );
-    const scannedShells = scan.records
-      .map(({ metadata }) => conversations.getMetadataSync(metadata.id))
-      .filter((shell): shell is ConversationMetadataSnapshot => shell !== null);
-    const records = await this.options.sessions.revalidate(scan.records);
+    const checked = await this.options.sessions.revalidate(scan.records);
     if (this.isStopped()) return;
-    const resolvedIds = new Set(records.map(({ metadata }) => metadata.id));
-    const unresolvedShells = scannedShells.filter(
-      ({ id }) => !resolvedIds.has(id),
-    );
-    conversations.discardUnresolvedMetadataShells(
-      unresolvedShells,
-    );
-    if (unresolvedShells.length > 0) {
-      didChangeConversationList = true;
-    }
-    // A device record that appeared since the scan, such as through sync, supersedes an unscoped shell the scan
-    // published; publication snapshots keep a shell rebound since then.
-    const deviceIds = new Set(records
-      .filter(({ source }) => source === 'device')
-      .map(({ metadata }) => metadata.id));
-    conversations.discardSupersededUnscopedShells(
-      addedConversations.filter(({ id }) => deviceIds.has(id)),
-    );
-    // Adoption publishes what the scan batches did not, including shells superseded above.
-    const entries = records.map(({ metadata, needsMigration, source }) => ({
-      conversation: this.createShell(metadata),
-      needsMigration,
-      source,
-    }));
-    const shells = entries.map(({ conversation }) => conversation);
-    const existingIds = new Set(
-      conversations.list().map(({ id }) => id),
-    );
-    await conversations.adoptMetadataConversations(entries);
+    const { added, changed } = await publication.finalize(checked);
     if (this.isStopped()) return;
-    conversations.registerHistoricalModelRecoverySources(
-      shells,
-    );
-    const adoptedConversations = shells
-      .filter(conversation => !existingIds.has(conversation.id))
-      .map(conversation => conversations.getMetadataSync(conversation.id))
-      .filter((conversation): conversation is ConversationMetadataSnapshot => conversation !== null);
-    if (adoptedConversations.length > 0) {
-      addedConversations.push(...adoptedConversations);
-      didChangeConversationList = true;
-    }
-    const currentAddedConversations = addedConversations.filter((conversation) => (
-      conversations.isCurrentSnapshot(conversation)
-    ));
-    StartupProfiler.recordCount('background-session-metadata-count', currentAddedConversations.length);
+    StartupProfiler.recordCount('background-session-metadata-count', added);
     const recoveredModels = await conversations
       .recoverMissingSelectedModels();
     StartupProfiler.recordCount(
@@ -179,26 +97,32 @@ export class SessionMetadataLoader {
       recoveredModels.length,
     );
     if (this.isStopped()) return;
-    if (didChangeConversationList || recoveredModels.length > 0) {
+    if (changed || recoveredModels.length > 0) {
       this.options.onConversationListChanged();
     }
-    if (scan.complete) {
-      this.loadedAll = true;
-      if (!this.isStopped()) this.options.onAllMetadataLoaded?.();
-      if (!this.isStopped()) {
+    if (scan.complete && !checked.some(result => result.status === 'unreadable') && this.scan.phase === 'loading') {
+      // Release callers waiting for membership. Only shutdown joins the background writes.
+      const compaction = this.scan.promise.then(async () => {
+        if (this.isStopped()) return;
         StartupProfiler.recordCount(
           'compacted-session-metadata-count',
           await conversations.compactPersistedProviderState(() => this.isStopped()),
         );
-      }
+      }).catch(() => {
+        StartupProfiler.increment('session-metadata-background-failures');
+      }).finally(() => {
+        this.scan = { phase: 'complete' };
+      });
+      this.scan = { phase: 'compacting', promise: compaction };
+      if (!this.isStopped()) this.options.onAllMetadataLoaded?.();
     }
   }
 
   /** Loads complete membership before operations that target an entire project. */
   async ensureAllLoaded(): Promise<void> {
-    if (this.loadedAll) return;
+    if (this.hasLoadedAll) return;
     await this.startRemainingLoad();
-    if (!this.loadedAll || this.isStopped()) {
+    if (!this.hasLoadedAll || this.isStopped()) {
       throw new Error('Session metadata could not be fully loaded');
     }
   }
@@ -222,50 +146,18 @@ export class SessionMetadataLoader {
     if (missingIds.length === 0) return;
 
     const records = (await Promise.all(
-      missingIds.map(id => this.options.sessions.load(id)),
+      missingIds.map(id => this.options.sessions.load(id).catch(() => null)),
     )).filter((record): record is SessionMetadataReadResult => record !== null);
     if (this.isStopped() || records.length === 0) return;
 
-    const entries = records.map(({ metadata, needsMigration, source }) => ({
-      conversation: this.createShell(metadata),
-      needsMigration,
-      source,
-    }));
-    const shells = entries.map(({ conversation }) => conversation);
-    await conversations.adoptMetadataConversations(entries);
-    if (this.isStopped()) return;
-    conversations.registerHistoricalModelRecoverySources(shells);
-  }
-
-  createShell(meta: SessionMetadata): Conversation {
-    return {
-      id: meta.id,
-      providerId: meta.providerId ?? DEFAULT_CHAT_PROVIDER_ID,
-      title: meta.title,
-      createdAt: meta.createdAt,
-      lastActivityAt: meta.lastActivityAt,
-      sessionId: meta.sessionId !== undefined ? meta.sessionId : meta.id,
-      selectedModel: meta.selectedModel,
-      providerState: meta.providerState,
-      modelRecoverySource: meta.modelRecoverySource,
-      messages: [],
-      linkedContentPath: meta.linkedContentPath,
-      projectId: meta.projectId,
-      ...(meta.origin ? { origin: meta.origin } : {}),
-      isPinned: meta.isPinned,
-      isArchived: meta.isArchived,
-      usage: meta.usage,
-      // No title task survives a plugin reload; expose retry for interrupted work.
-      titleGenerationStatus: meta.titleGenerationStatus === 'pending' ? 'failed' : meta.titleGenerationStatus,
-      resumeAtMessageId: meta.resumeAtMessageId,
-    };
+    await conversations.adoptStoredMetadata(records);
   }
 
   private startRemainingLoad(): Promise<void> {
-    if (this.remainingLoad) return this.remainingLoad;
-    if (this.loadedAll || this.isStopped()) return Promise.resolve();
+    if ('promise' in this.scan) return this.scan.promise;
+    if (this.hasLoadedAll || this.isStopped()) return Promise.resolve();
+    if (this.scan.phase === 'scheduled') window.clearTimeout(this.scan.timer);
 
-    this.pendingScan = false;
     const load = StartupProfiler.runAsync(
       'session-metadata-background-load',
       () => this.loadRemaining(),
@@ -273,11 +165,9 @@ export class SessionMetadataLoader {
       StartupProfiler.increment('session-metadata-background-failures');
       throw error;
     }).finally(() => {
-      if (this.remainingLoad === load) {
-        this.remainingLoad = null;
-      }
+      if (this.scan.phase === 'loading') this.scan = { phase: 'incomplete' };
     });
-    this.remainingLoad = load;
+    this.scan = { phase: 'loading', promise: load };
     return load;
   }
 

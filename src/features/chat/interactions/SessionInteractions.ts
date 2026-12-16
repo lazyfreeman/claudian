@@ -326,7 +326,11 @@ export class SessionInteractions {
     this.#publish();
     this.deps.onPendingChanged?.(id, false);
     this.#syncSuppression();
-    if (this.pending.size === 0) this.#restorePresentation?.();
+    if (this.pending.size === 0) {
+      const restore = this.#restorePresentation;
+      this.#restorePresentation = undefined;
+      restore?.();
+    }
     entry.resolve(result);
   }
 
@@ -334,10 +338,14 @@ export class SessionInteractions {
     for (const listener of this.listeners) listener();
   }
 
+  get isShowingPrompt(): boolean {
+    return this.active && [...this.pending.values()].some(entry => entry.inline !== null);
+  }
+
   #syncSuppression(): void {
     const el = this.deps.getSuppressedEl?.();
     if (!el) return;
-    if (this.active && [...this.pending.values()].some(entry => entry.inline !== null)) el.addClass('claudian-hidden');
+    if (this.isShowingPrompt) el.addClass('claudian-hidden');
     else el.removeClass('claudian-hidden');
   }
 }

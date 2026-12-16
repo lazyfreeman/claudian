@@ -1,5 +1,3 @@
-import type { ExecutionTarget } from '@/core/process/execution-target/types';
-
 import type {
   ChatRewindMode,
   ProviderExecutionBackend,
@@ -21,8 +19,11 @@ import type { ProviderCommandCatalog } from './commands/ProviderCommandCatalog';
 import type { ProviderCommandDiscoveryResult } from './commands/ProviderCommandDiscoveryResult';
 import type { ProviderModelCatalog } from './models/ProviderModelCatalog';
 import type { ProviderHost } from './ProviderHost';
+import type { ProviderCLIResolutionContext } from './ProviderRuntimeHost';
 
 export type { ProviderId } from '../types/provider';
+export type { ProviderModelCatalogRefreshResult } from './models/ProviderModelCatalog';
+export type { ProviderCLIResolutionContext, ProviderTransitionOwnerContext } from './ProviderRuntimeHost';
 
 export interface ProviderCapabilities {
   providerId: ProviderId;
@@ -37,11 +38,6 @@ export interface ProviderCapabilities {
   supportsConversationBranches?: boolean;
   /** Whether forked children can be non-persistent; defaults to supportsEphemeralSessions. */
   supportsEphemeralFork?: boolean;
-  /**
-   * Omitted means checkpoint forking; a full-session fork copies the whole native session, so only the latest reply can
-   * fork, and never while the source runs a turn.
-   */
-  forkMode?: 'checkpoint' | 'full-session';
   supportsProviderCommands: boolean;
   supportsImageAttachments: boolean;
   supportsTurnSteer?: boolean;
@@ -156,6 +152,10 @@ export interface SessionMetadataScanResult {
 export interface ProviderUIOption {
   value: string;
   label: string;
+  /** Spoken name when the effort picker displays a symbol. */
+  ariaLabel?: string;
+  /** Special presentation for a slider stop or a separate persistent effort toggle. */
+  effortStyle?: 'sparkles' | 'infinity';
   description?: string;
   /** Optional group label for visual separators in dropdowns. */
   group?: string;
@@ -318,14 +318,6 @@ export interface ProviderChatUIConfig extends Omit<ProviderModelPolicy, 'permiss
 // Provider-owned boundary services
 // ---------------------------------------------------------------------------
 
-export interface ProviderTransitionOwnerContext {
-  providerTransitionOwner?: boolean;
-}
-
-export interface ProviderCLIResolutionContext extends ProviderTransitionOwnerContext {
-  executionTarget?: ExecutionTarget;
-}
-
 export interface ProviderCLIResolver {
   resolveFromSettings(
     settings: Record<string, unknown>,
@@ -366,6 +358,8 @@ export interface ProviderWorkspaceServices {
   settingsTabRenderer?: ProviderSettingsTabRenderer | null;
   modelCatalog?: ProviderModelCatalog;
   sessionArchive?: ProviderSessionArchive | null;
+  /** Best effort. Only acknowledge the viewed checkpoint if it still ends this native conversation. */
+  markReplyRead?(binding: ProviderSessionBinding, assistantMessageId: string): Promise<void>;
   dispose?(): Promise<void> | void;
 }
 
@@ -383,14 +377,18 @@ export interface ProviderSessionArchive {
   setSessionsArchived(changes: readonly ProviderSessionArchiveChange[]): Promise<void>;
 }
 
-export interface ProviderModelCatalogRefreshResult {
-  /** Whether runtime catalog or persisted selection state changed. */
-  changed: boolean;
-  diagnostics?: string;
+/** The settings tab retains these edits when the host rebuilds a provider panel. */
+export interface SettingsTextEdits {
+  getText(key: string): Readonly<{ value: string; phase: 'editing' | 'saving' | 'revised' }> | undefined;
+  editText(key: string, value: string): void;
+  discardText(key: string): void;
+  saveText(keys: readonly string[], write: () => Promise<void>): Promise<void>;
+  onTextSettled(listener: (keys: readonly string[]) => void): () => void;
 }
 
 export interface ProviderSettingsTabRendererContext {
   plugin: ProviderHost;
+  textEdits: SettingsTextEdits;
   /** Publish provider model-option changes to every settings and chat consumer. */
   notifyProviderModelOptionsChanged(providerId: ProviderId): void;
 }

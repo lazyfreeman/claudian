@@ -5,6 +5,7 @@ import { TEST_CODEX_MODEL } from '@test/helpers/codexModels';
 import { controlChangeSettled } from '@test/helpers/ObsidianHost';
 import { CodexRuntimeHarness } from '@test/helpers/providers/codex/CodexRuntimeHarness';
 import { createCodexWorkspaceHarness } from '@test/helpers/providers/codex/CodexWorkspaceHarness';
+import { createSettingsTextEdits } from '@test/helpers/ProviderSettingsHarness';
 import { WSLProcessFixture } from '@test/helpers/WSLProcessFixture';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
 import * as fs from 'fs';
@@ -50,7 +51,7 @@ async function render(config: Record<string, unknown> = {}, workingDirectory?: s
   const container = document.body.createDiv();
   const notify = vi.fn();
   const control = fixture.services.settingsTabRenderer!.render(container, {
-    plugin: fixture.plugin, notifyProviderModelOptionsChanged: notify,
+    plugin: fixture.plugin, textEdits: createSettingsTextEdits(), notifyProviderModelOptionsChanged: notify,
   });
   if (control) controls.push(control);
   return { ...fixture, container, notify };
@@ -89,7 +90,7 @@ it('checks the committed WSL distro and persists Linux CLI commands through a ru
   vi.stubEnv('SystemRoot', 'C:\\Windows');
   const h = await render({ installationMethodsByHost: { [getInstallationKey()]: 'wsl' }, wslDistroOverridesByHost: { [getInstallationKey()]: 'Ubuntu' } }, 'C:\\vault');
   await waitFor(() => expect(h.resolveCliPath).toHaveBeenCalledWith('codex', expect.objectContaining({ executionTarget: expect.objectContaining({ distroName: 'Ubuntu' }) })));
-  fireEvent.input(within(h.container).getByPlaceholderText('Ubuntu'), { target: { value: 'Debian' } });
+  commitText(within(h.container).getByRole<HTMLInputElement>('textbox', { name: 'WSL distro override' }), 'Debian');
   await waitFor(() => expect(h.resolveCliPath).toHaveBeenCalledWith('codex', expect.objectContaining({ executionTarget: expect.objectContaining({ distroName: 'Debian' }) })));
   const input = cliInput(h.container);
   for (const value of ['codex', '"/home/user/my tools/codex"']) {
@@ -161,21 +162,16 @@ it('persists response selectors through the complete settings surface', async ()
   expect((await axe(h.container)).violations).toEqual([]);
 });
 
-it('enables Ultra through real model availability and publishes to chat consumers', async () => {
+it('offers an Ultra-only model without a separate Ultra switch', async () => {
   const h = await render({ discoveredModels: [{
     model: 'ultra-only', displayName: 'Ultra Only', description: '',
     supportedReasoningEfforts: [{ value: 'ultra', description: 'Delegate' }], defaultReasoningEffort: 'ultra',
     serviceTiers: [], defaultServiceTier: null, inputModalities: ['text'], isDefault: true,
   }], visibleModels: ['ultra-only'] });
-  const input = within(h.container).getByRole<HTMLInputElement>('switch', { name: 'Enable ultra effort' });
-  expect(input.checked).toBe(false);
-  expect(codexChatUIConfig.getModelOptions(h.settings)).toEqual([]);
-  expect(within(h.container).getAllByText('Requires Ultra effort to be enabled').length).toBeGreaterThan(0);
-  await toggle(h.container, 'Enable ultra effort', true);
-  expect(getCodexProviderSettings(h.saves.at(-1)!).enableUltraEffort).toBe(true);
+  expect(within(h.container).getAllByText('Ultra Only').length).toBeGreaterThan(0);
+  expect(within(h.container).queryByRole('switch', { name: 'Enable ultra effort' })).toBeNull();
   expect(codexChatUIConfig.getModelOptions(h.settings)).toEqual([expect.objectContaining({ value: 'openai-codex/ultra-only' })]);
   expect(within(h.container).queryByText('Requires Ultra effort to be enabled')).toBeNull();
-  expect(h.notify).toHaveBeenCalledWith('codex');
 });
 
 it('commits provider enablement within the runtime transition and publishes without discovery', async () => {

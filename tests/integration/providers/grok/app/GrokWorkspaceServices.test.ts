@@ -161,7 +161,9 @@ it.each(['dispose', 'transition'] as const)('cancels an active command probe and
   }
 });
 
-it.each(['dispose', 'transition'] as const)('joins the history reader\'s native shutdown before %s completes', async action => {
+it.each([
+  ['dispose', false], ['transition', false], ['dispose', true], ['transition', true],
+] as const)('joins the history reader\'s native shutdown before %s completes (idle shutdown started: %s)', async (action, idle) => {
   const { host, lifecycle } = await createFixture();
   let shutdownStarted!: () => void;
   const shuttingDown = new Promise<void>(resolve => { shutdownStarted = resolve; });
@@ -173,14 +175,18 @@ it.each(['dispose', 'transition'] as const)('joins the history reader\'s native 
     await shutdownGate;
     shutdownCompleted = true;
   });
-  const replayReader = new GrokReplayReader(host.getRuntimeHost('grok'), { nativeFactory: { create: () => ({
+  const replayReader = new GrokReplayReader(host.getRuntimeHost('grok'), { idleMs: 1000, nativeFactory: { create: () => ({
     cancel: vi.fn(), closeSession: vi.fn(async () => undefined), initialize: vi.fn(async () => undefined),
     listCommands: vi.fn(), loadSession: vi.fn(), loadSessionHistory: vi.fn(async () => ({})), newSession: vi.fn(),
     onNotification: vi.fn(() => vi.fn()), prompt: vi.fn(), setMode: vi.fn(), setModel: vi.fn(), shutdown,
   }) } });
   const services = await createGrokWorkspaceServices(host, { replayReader });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
   // A read leaves the reader's process running until it idles out.
   expect(await replayReader.read('session-existing')).toMatchObject({ kind: 'history', replay: [] });
+  if (idle) vi.advanceTimersByTime(1000);
+  expect(shutdown).toHaveBeenCalledTimes(idle ? 1 : 0);
   let finished = false;
   const shutdownAtMutation: boolean[] = [];
   const completion = (action === 'dispose' ? services.dispose() : lifecycle.runTransition(['grok'], async () => {
@@ -247,8 +253,10 @@ it.each([
 ])('offers the rewinds %s supports, from its detected build', async (_label, version, modes) => {
   const { host, lifecycle } = await createFixture();
   const cliBuild = new GrokCLIBuildDetector(host.getRuntimeHost('grok'), createGrokVersionRunner(version));
-  const services = await createGrokWorkspaceServices(host, { cliBuild });
-  ProviderWorkspaceRegistry.setServices('grok', services);
+  ProviderWorkspaceRegistry.register('grok', {
+    initialize: ({ plugin }) => createGrokWorkspaceServices(plugin, { cliBuild }),
+  });
+  await ProviderWorkspaceRegistry.ensureInitialized(host, 'grok');
   try {
     // Until a check, chat offers what unified, the current build, supports.
     expect(grokProviderRegistration.capabilities.rewindModes).toEqual(['conversation']);
@@ -258,8 +266,7 @@ it.each([
     await lifecycle.runTransition(['grok'], async () => undefined);
     expect(grokProviderRegistration.capabilities.rewindModes).toEqual(['conversation']);
   } finally {
-    ProviderWorkspaceRegistry.setServices('grok', undefined);
-    await services.dispose();
+    await ProviderWorkspaceRegistry.disposeInitialized();
   }
 });
 
@@ -267,8 +274,10 @@ it('forgets a build once the CLI no longer reports its version', async () => {
   const { host } = await createFixture();
   const runner = createGrokVersionRunner(GROK_LEGACY_VERSION);
   const cliBuild = new GrokCLIBuildDetector(host.getRuntimeHost('grok'), runner);
-  const services = await createGrokWorkspaceServices(host, { cliBuild });
-  ProviderWorkspaceRegistry.setServices('grok', services);
+  ProviderWorkspaceRegistry.register('grok', {
+    initialize: ({ plugin }) => createGrokWorkspaceServices(plugin, { cliBuild }),
+  });
+  await ProviderWorkspaceRegistry.ensureInitialized(host, 'grok');
   try {
     expect(await cliBuild.detect()).toBe('legacy');
     expect(grokProviderRegistration.capabilities.rewindModes).toEqual(['conversation', 'code-and-conversation']);
@@ -278,7 +287,6 @@ it('forgets a build once the CLI no longer reports its version', async () => {
     expect(await cliBuild.detect()).toBeNull();
     expect(grokProviderRegistration.capabilities.rewindModes).toEqual(['conversation']);
   } finally {
-    ProviderWorkspaceRegistry.setServices('grok', undefined);
-    await services.dispose();
+    await ProviderWorkspaceRegistry.disposeInitialized();
   }
 });

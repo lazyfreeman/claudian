@@ -1,3 +1,13 @@
+/** The settings write is durable. Only a subsequent publication or refresh failed. */
+export class SettingsPostCommitError extends Error {
+  readonly committed = true;
+  readonly phase = 'post-commit';
+
+  constructor(readonly cause: unknown) {
+    super('Settings were persisted, but post-commit publication failed.');
+    this.name = 'SettingsPostCommitError';
+  }
+}
 
 /** What an approval option decides, as documented scripting metadata; answers name the option's value. */
 export type ApprovalDecision =
@@ -68,12 +78,18 @@ export interface ZenModePosition {
   readonly y: number;
 }
 
+export type AutoScrollMode = 'off' | 'prompt' | 'always';
 export type SessionManagerOrganization = 'list' | 'linked-content';
 export type SessionManagerSort = 'last-updated' | 'created';
 export type SessionAutoArchiveAfter = 'off' | '7d' | '14d' | '30d';
 
 /** Scope for environment variable storage and snippets. */
 export type EnvironmentScope = 'shared' | `provider:${string}`;
+
+export interface EnvironmentScopeUpdate {
+  scope: EnvironmentScope;
+  envText: string;
+}
 
 /** Opaque device-keyed CLI paths for per-device configuration. */
 export type HostnameCLIPaths = Record<string, string>;
@@ -150,10 +166,12 @@ export interface ClaudianSettings {
   savedProviderPermissionMode: Partial<Record<string, string>>;
 
   // UI preferences
-  enableAutoScroll: boolean;
+  autoScrollMode: AutoScrollMode;
   /** False shows a plain thinking status instead of rotating flavor texts while waiting. */
   enableFlavorTexts: boolean;
   deferMathRenderingDuringStreaming: boolean;
+  /** Renders `claudian-widget` fences in assistant replies as sandboxed interactive widgets. */
+  enableWidgets: boolean;
   /** Fence languages dispatched to registered plugin code block processors in chat. */
   pluginRenderedFenceLanguages: string[];
   expandFileEditsByDefault: boolean;

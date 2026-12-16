@@ -26,9 +26,6 @@ function fixture() {
       revalidate: vi.fn().mockResolvedValue([]),
       load: vi.fn().mockResolvedValue(null),
       scan: vi.fn().mockResolvedValue({ records: [], complete: true, invalidMetadataCount: 0 }),
-      loadMetadata: vi.fn().mockResolvedValue(null),
-      scanMetadata: vi.fn().mockResolvedValue({ metadata: [], complete: true, invalidMetadataCount: 0 }),
-      listMetadata: vi.fn().mockResolvedValue([]),
     },
     saveMetadata: vi.fn().mockResolvedValue(undefined),
     deleteCurrentMetadata: vi.fn().mockResolvedValue(undefined),
@@ -91,12 +88,36 @@ test('two runtime owners cannot both hand off the same conversation to native ex
   }
 });
 
+test('an immediate metadata scan consumes the scheduled scan even when incomplete', async () => {
+  const { repository, persistence } = fixture();
+  const sessions = persistence.metadataReader;
+  sessions.scan.mockResolvedValueOnce({ records: [], complete: false, invalidMetadataCount: 0 });
+  const loader = new SessionMetadataLoader({
+    sessions, conversations: repository,
+    isUnloading: () => false, whenLayoutReady: callback => callback(),
+    onConversationListChanged: () => undefined,
+  });
+  vi.useFakeTimers();
+  try {
+    loader.scheduleRemainingLoad();
+    await expect(loader.ensureAllLoaded()).rejects.toThrow('could not be fully loaded');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessions.scan).toHaveBeenCalledTimes(1);
+    expect(loader.hasLoadedAll).toBe(false);
+    await loader.ensureAllLoaded();
+    expect(loader.hasLoadedAll).toBe(true);
+  } finally {
+    await loader.dispose();
+    vi.useRealTimers();
+  }
+});
+
 test('a metadata scan paused during source resolution cannot publish writes after unload', async () => {
   const { repository, persistence, conversation } = fixture();
   repository.replaceAll([]);
   const metadata: SessionMetadata = { ...conversation, providerState: undefined };
   const record = { metadata, source: 'unscoped' as const, needsMigration: true };
-  let resolveSource!: (value: (typeof record)[]) => void;
+  let resolveSource!: (value: { status: 'unchanged'; record: typeof record }[]) => void;
   let sourceStarted!: () => void;
   const readingSource = new Promise<void>(resolve => { sourceStarted = resolve; });
   persistence.metadataReader.revalidate.mockImplementation(() => new Promise(resolve => {
@@ -114,7 +135,7 @@ test('a metadata scan paused during source resolution cannot publish writes afte
   await readingSource;
   unloading = true;
   const disposal = loader.dispose();
-  resolveSource([record]);
+  resolveSource([{ status: 'unchanged', record }]);
   await disposal;
   expect(persistence.saveMetadata).not.toHaveBeenCalled();
 });

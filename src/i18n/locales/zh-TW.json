@@ -27,6 +27,41 @@
     "selectAvailableModel": "請先選擇可用的模型再傳送。",
     "reloadingHistory": "此對話在 Claudian 之外有所變更，正在重新載入。載入完成後請重新傳送。",
     "changedOutsideWithBackgroundTask": "此對話在 Claudian 之外繼續進行，而先前工作階段的背景任務仍在執行。請停止該任務或等待其完成，然後重新傳送。",
+    "lineage": {
+      "created": "建立時間",
+      "lastActive": "上次活動",
+      "startedBy": "啟動來源",
+      "forkedFrom": "分支來源",
+      "started": "已啟動",
+      "forked": "已分支",
+      "openParent": "開啟父工作階段",
+      "agentSessions": {
+        "one": "{count} 個代理程式工作階段",
+        "few": "{count} 個代理程式工作階段",
+        "other": "{count} 個代理程式工作階段"
+      },
+      "sessions": {
+        "one": "{count} 個工作階段",
+        "few": "{count} 個工作階段",
+        "other": "{count} 個工作階段"
+      },
+      "agents": {
+        "one": "{count} 個代理程式工作階段",
+        "few": "{count} 個代理程式工作階段",
+        "other": "{count} 個代理程式工作階段"
+      },
+      "forks": {
+        "one": "{count} 個分支",
+        "few": "{count} 個分支",
+        "other": "{count} 個分支"
+      }
+    },
+    "titleGeneration": {
+      "generate": "產生標題",
+      "regenerate": "重新產生標題",
+      "pending": "正在產生標題…",
+      "failed": "無法產生標題。"
+    },
     "selectAvailableTitleModel": "請在 Claudian 設定中選擇可用的標題產生模型。",
     "rewind": {
       "confirmMessage": "確定要回退到此處嗎？此訊息之後的檔案變更可能會被覆寫或移除，且無法復原。",
@@ -63,13 +98,25 @@
       "failed": "分支失敗：{error}",
       "unavailableStreaming": "串流回應中無法建立分支",
       "unavailableNoUuid": "無法建立分支：缺少訊息識別碼",
-      "unavailableNotLatest": "此提供者只能從最新回應建立分支",
       "errorCLIOutdated": "請更新 {cli} 以建立對話分支",
       "errorHistoryUnavailable": "原生歷史記錄無法使用",
       "errorInvalidFork": "提供者傳回了無效的分支",
       "errorMessageNotFound": "找不到訊息",
       "errorNoSession": "沒有可用的工作階段 ID",
       "errorNoActiveTab": "沒有使用中的分頁"
+    },
+    "branching": {
+      "previous": "上一個分支",
+      "next": "下一個分支",
+      "fromPrompt": "從此提示建立分支",
+      "position": "第 {index} 個分支，共 {count} 個",
+      "busy": "請等待目前的回覆完成。",
+      "noPrevious": "沒有上一個分支。",
+      "noNext": "沒有下一個分支。",
+      "savedRequired": "儲存此提示後才能建立分支。",
+      "collapseSide": "變更對話分支前，請先收合側邊聊天。",
+      "clearDraft": "變更對話分支前，請先儲存或清除草稿。",
+      "reconcileFailed": "無法同步對話分支：{error}"
     },
     "quote": {
       "buttonLabel": "引用"
@@ -81,6 +128,12 @@
     "mermaid": {
       "diagramAlt": "Mermaid 圖表",
       "showSource": "顯示圖表原始碼"
+    },
+    "widget": {
+      "generating": "正在產生視覺化內容…",
+      "frameTitle": "互動式元件",
+      "showSource": "顯示元件原始碼",
+      "scriptError": "元件指令碼錯誤：{message}"
     },
     "backgroundTasks": {
       "title": "背景任務",
@@ -198,6 +251,9 @@
     "showEarlierMessages": "顯示較早的訊息",
     "renderFailed": "訊息內容呈現失敗。",
     "interruptedHint": "· 你希望 Claudian 改做什麼？",
+    "sessionRuntime": {
+      "stateNotSaved": "無法儲存工作階段狀態。狀態仍保留在記憶體中。"
+    },
     "sessions": {
       "empty": "尚無對話",
       "noMatch": "沒有符合的工作階段",
@@ -220,7 +276,9 @@
       "missingPath": "關聯內容：{path}。內容遺失",
       "noContent": "無關聯內容",
       "missingNotice": "關聯內容遺失：{path}",
-      "openFailed": "開啟關聯內容失敗：{error}"
+      "openFailed": "開啟關聯內容失敗：{error}",
+      "updatePathsFailed": "無法更新關聯內容路徑",
+      "updatePinnedFailed": "無法更新已釘選的關聯內容"
     },
     "selectedContext": {
       "line": "已選取 {count} 行",
@@ -303,6 +361,11 @@
       "agentCount": "{count} 個 Agent",
       "agentCountPlural": "{count} 個 Agent"
     },
+    "antigravityTurnFailed": "Antigravity 無法執行此請求。",
+    "throughput": {
+      "reasoning": "{count} 個推理 token",
+      "firstOutput": "首次輸出耗時 {time}"
+    },
     "subagentUI": {
       "taskCompleted": "背景任務已完成。",
       "taskStopped": "背景任務已停止。",
@@ -347,7 +410,7 @@
       "current": "權限模式：{mode}",
       "changeFailed": "切換權限模式失敗",
       "antigravity": {
-        "autoDesc": "核准沙盒指令與編輯（包含部分儲存庫外的編輯）；審查風險較高的存取"
+        "autoDesc": "依 agy 規則自動核准沙盒指令與編輯（包含部分儲存庫外的編輯），並審查風險較高的存取"
       },
       "claude": {
         "autoDesc": "由 Claude 決定是否授權",
@@ -644,6 +707,7 @@
       "guidance": "請在提供者設定中選擇已啟用的模型。若探索失敗，請重新整理模型清單。",
       "model": "模型",
       "empty": "沒有可用模型。請檢查提供者設定；若探索失敗，請重新整理模型清單。",
+      "changeModel": "切換模型（{label}）",
       "changeModelFailed": "無法切換模型",
       "defaultEffort": "預設",
       "effortLabel": "思考強度 {label}",
@@ -655,6 +719,7 @@
       "speed": "速度",
       "speedActive": "速度 {label}",
       "standard": "標準",
+      "extraHigh": "超高",
       "changeTierFailed": "無法變更服務層級"
     },
     "navigation": {
@@ -834,7 +899,10 @@
       "providers": "提供者",
       "skills": "技能"
     },
+    "saveFailed": "無法儲存設定。",
+    "refreshFailed": "設定已儲存，但無法重新整理畫面。",
     "providerSettings": {
+      "loading": "正在載入 {provider} 設定…",
       "unavailable": "無法使用提供者設定。",
       "loadFailed": "無法載入提供者設定：{message}"
     },
@@ -904,6 +972,10 @@
       "desc": "「Approve for me」與「Ask for approval」模式下的檔案存取權限。「唯讀」會在每次編輯前詢問確認；「Full access」會忽略此設定。"
     },
     "environment": "環境",
+    "environmentReview": "請檢查以下環境變數的歸屬：{names}",
+    "environmentApplied": "已套用環境變數。",
+    "environmentSaveFailed": "無法更新環境變數。",
+    "environmentRefreshFailed": "環境變數已儲存，但部分控制項未能重新整理。",
     "sharedEnvironment": {
       "name": "共用環境",
       "desc": "與提供者無關、所有提供者共用的執行階段變數。用於 PATH、Proxy、憑證和暫存目錄變數。"
@@ -931,6 +1003,12 @@
         "update": "更新",
         "cancel": "取消"
       },
+      "saved": "已儲存環境變數片段「{name}」",
+      "updated": "已更新環境變數片段「{name}」",
+      "deleted": "已刪除環境變數片段「{name}」",
+      "saveFailed": "無法儲存環境變數片段。",
+      "updateFailed": "無法更新環境變數片段。",
+      "refreshFailed": "環境變數片段已儲存，但無法重新整理設定。",
       "insertFailed": "無法插入片段",
       "deleteConfirm": "要刪除環境變數片段「{name}」嗎？",
       "deleteFailed": "無法刪除片段"
@@ -974,9 +1052,12 @@
       "left": "左側",
       "right": "右側"
     },
-    "enableAutoScroll": {
+    "autoScrollMode": {
       "name": "串流回應時自動捲動",
-      "desc": "在 Claude 串流回應時自動捲動至底部。停用後將停留在頂部，方便從頭閱讀。"
+      "desc": "向上捲動可暫停。選擇「一律跟隨」時，回到底部即可恢復。",
+      "off": "關閉",
+      "prompt": "保持最新提問可見",
+      "always": "一律跟隨"
     },
     "enableFlavorTexts": {
       "name": "趣味等待文案",
@@ -985,6 +1066,10 @@
     "deferMathRenderingDuringStreaming": {
       "name": "串流回應時延遲渲染數學公式",
       "desc": "回應串流時顯示原始 LaTeX，待每個文字區塊完成後再一次性渲染數學公式。"
+    },
+    "enableWidgets": {
+      "name": "互動式元件",
+      "desc": "允許回覆顯示圖表、示意圖和互動式講解。元件在沙盒中執行，無法存取你的儲存庫或網路，但無法完全阻擋 WebRTC 或 DNS 查詢。關閉後，元件程式碼會以程式碼形式顯示。"
     },
     "pluginRenderedFenceLanguages": {
       "name": "由外掛渲染的程式碼區塊語言",
@@ -1039,7 +1124,7 @@
     },
     "modelPicker": {
       "name": "顯示的模型",
-      "desc": "選擇在聊天選擇器中可用的模型。拖曳即可調整順序；提供者會將第一個目前可用的模型作為預設模型。至少選擇一個模型才能使用此提供者。",
+      "desc": "請至少選擇一個模型以使用此提供者。拖曳可調整模型在聊天選擇器中的順序。新聊天會優先使用上次選擇的模型。若該模型無法使用，此提供者會使用清單中第一個可用的模型。",
       "browse": "瀏覽模型",
       "filterLabel": "篩選 {provider} 模型",
       "searchPlaceholder": "依模型、提供者或 ID 篩選…",
@@ -1055,9 +1140,12 @@
       "available": "{count} 個可用",
       "noneDiscovered": "尚未探索到任何模型",
       "selected": "已選取（{count}）",
+      "aliasSaveFailed": "無法儲存模型別名，請再試一次。",
+      "selectionSaveFailed": "無法儲存所選模型，請再試一次。",
+      "refreshFailed": "已儲存，但部分模型控制項未能重新整理。",
+      "reconcileFailed": "無法更新 {provider} 的模型。",
       "clearAllLabel": "清除所有已選取的 {provider} 模型",
       "reorderLabel": "調整 {model} 的順序；拖曳或使用上、下方向鍵",
-      "default": "預設",
       "unavailable": "無法使用",
       "aliasLabel": "別名（選用）",
       "removeLabel": "移除 {model}",
@@ -1109,10 +1197,6 @@
         "concise": "簡潔",
         "detailed": "詳細",
         "off": "關閉"
-      },
-      "ultraEffort": {
-        "name": "啟用 Ultra 推理強度",
-        "desc": "在支援 Ultra 的 Codex 模型的推理強度選擇器中顯示此選項。Ultra 使用最高推理強度並自動委派工作。"
       },
       "environment": {
         "name": "Codex 環境",
@@ -1274,17 +1358,22 @@
           "instructions": "沒有指示。請在檔案中補上後重新同步。",
           "unreadable": "無法讀取其 frontmatter。請修正檔案後重新同步。",
           "sharedConflict": "名為「{name}」的共用技能已存在。",
-          "itemConflict": "已有另一個名為「{name}」的項目。"
+          "itemConflict": "已有另一個名為「{name}」的項目。",
+          "linkChange": "移動此技能可能會改變以下連結的指向 ({paths})。",
+          "sharedUnavailable": "無法讀取共用技能「{name}」。請選擇其他名稱或檢查檔案存取權限。"
         },
         "options": {
           "fix": "修正",
           "replace": "取代共用技能",
           "discard": "捨棄（移至垃圾桶）",
-          "keep": "保留為指令"
+          "keep": "保留為指令",
+          "allowLinkChange": "保留這些連結並移動"
         },
         "continue": "繼續",
         "confirmTitle": "確定要以連結取代 .claude/skills 嗎？",
         "confirmBody": ".claude/skills 將被取代為指向 .agents/skills 的連結。此動作無法復原。",
+        "changed": "預覽後保管庫已變更，請重新同步。",
+        "restoreFailed": "無法將 {backup} 還原至 {original}。{error}",
         "repairBody": ".claude/skills 將被取代為指向 .agents/skills 的連結。它目前指向的資料夾不會被修改。",
         "linkBody": "將 .claude/skills 建立為指向 .agents/skills 的連結，讓 Claude Code 使用共用技能。此動作不會移動任何檔案。",
         "linkWithItemsBody": "指令將轉換為技能，接著會將 .claude/skills 建立為指向 .agents/skills 的連結。此動作無法復原。",
@@ -1306,6 +1395,8 @@
         "name": "WSL 發行版覆寫",
         "desc": "選填進階覆寫。留空時會盡可能從 WSL 工作區路徑推斷發行版，否則使用預設的 WSL 發行版。"
       },
+      "saveFailed": "無法儲存啟動設定，請再試一次。",
+      "refreshFailed": "已儲存啟動設定，但無法重新整理安裝資訊。",
       "wslWindowsPath": "WSL 模式需要 Linux 指令或 Linux 絕對路徑，而非 Windows 可執行檔路徑。"
     },
     "notifyOnTurnComplete": {

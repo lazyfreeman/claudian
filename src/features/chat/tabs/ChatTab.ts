@@ -15,6 +15,9 @@ export interface TabManagerViewHost extends Component {
   /** Reference to the workspace leaf for revealing the view. */
   leaf: WorkspaceLeaf;
 
+  /** Shows the view: reveals its leaf unless zen already presents it over a collapsed sidebar. */
+  reveal(): Promise<void>;
+
   /** Gets the tab manager instance (used for cross-view coordination). */
   getTabManager(): TabManagerInterface | null;
 
@@ -67,8 +70,8 @@ export interface TabComposerPort {
   toggleFocus(): void;
   /** Appends text without sending it, as if typed at the end; false when there is nothing to add. */
   appendText(text: string): boolean;
-  /** Closes an open toolbar menu; true when one was open. */
-  closeOpenMenu(): boolean;
+  /** Dismisses an open toolbar menu, backing out one level for Escape. */
+  closeOpenMenu(reason?: 'escape'): boolean;
   /** Hides the composer dropdown unless `target` is inside it or is the input. */
   dismissDropdownFor(target: EventTarget | null): void;
   setHiddenCommands(commands: ReadonlySet<string>): void;

@@ -1,25 +1,37 @@
 import type { ProviderSessionEvent } from '@/core/execution';
 import { withExecutionUsageModel } from '@/features/chat/execution/usageModel';
 
+type BackgroundTurn =
+  | { phase: 'running'; sequence: number; model: string | undefined }
+  | { phase: 'settling' | 'completed' };
+
 /** One native session's ordered event and background-turn identity, reset with that session. */
 export class SessionEventStream {
   #sequence = 0;
-  readonly #background = new Map<string, { sequence: number; model: string | undefined }>();
-  readonly #completed = new Set<string>();
+  readonly #background = new Map<string, BackgroundTurn>();
 
   constructor(private readonly sessionInstanceId: string) {}
 
   get hasBackgroundWork(): boolean {
-    return this.#background.size > 0;
+    for (const turn of this.#background.values()) {
+      if (turn.phase !== 'completed') return true;
+    }
+    return false;
   }
 
   hasBackgroundTurn(turnId: string): boolean {
-    return this.#background.has(turnId);
+    return this.#background.get(turnId)?.phase === 'running';
+  }
+
+  /** Reject further output at the native terminal event, but stay busy until its consumer is done. */
+  settleBackgroundTurn(turnId: string): void {
+    this.#background.set(turnId, { phase: 'completed' });
   }
 
   endBackgroundTurns(): void {
-    for (const turnId of this.#background.keys()) this.#completed.add(turnId);
-    this.#background.clear();
+    for (const [id, turn] of this.#background) {
+      if (turn.phase !== 'completed') this.settleBackgroundTurn(id);
+    }
   }
 
   accept(event: ProviderSessionEvent, model: string | undefined): ProviderSessionEvent | null {
@@ -29,16 +41,15 @@ export class SessionEventStream {
       const { turnId, sequence } = event.scope;
       const previous = this.#background.get(turnId);
       if (event.type === 'background_turn_started') {
-        if (previous || this.#completed.has(turnId) || sequence <= 0) return null;
-        this.#background.set(turnId, { sequence, model });
+        if (previous || sequence <= 0) return null;
+        this.#background.set(turnId, { phase: 'running', sequence, model });
         originModel = model;
       } else {
-        if (!previous || sequence <= previous.sequence) return null;
+        if (previous?.phase !== 'running' || sequence <= previous.sequence) return null;
         previous.sequence = sequence;
         originModel = previous.model;
         if (event.type === 'background_turn_completed') {
-          this.#background.delete(turnId);
-          this.#completed.add(turnId);
+          this.#background.set(turnId, { phase: 'settling' });
         }
       }
     } else {

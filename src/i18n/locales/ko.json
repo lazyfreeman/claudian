@@ -27,6 +27,41 @@
     "selectAvailableModel": "전송하기 전에 사용 가능한 모델을 선택하세요.",
     "reloadingHistory": "이 채팅이 Claudian 외부에서 변경되어 다시 불러오고 있습니다. 완료되면 다시 보내 주세요.",
     "changedOutsideWithBackgroundTask": "이전 세션의 백그라운드 작업이 아직 실행 중인 상태에서 이 채팅이 Claudian 외부에서 이어졌습니다. 작업을 중지하거나 완료될 때까지 기다린 후 다시 보내 주세요.",
+    "lineage": {
+      "created": "생성일",
+      "lastActive": "마지막 활동",
+      "startedBy": "시작한 세션",
+      "forkedFrom": "분기 원본",
+      "started": "시작한 세션 수",
+      "forked": "분기한 세션 수",
+      "openParent": "상위 세션 열기",
+      "agentSessions": {
+        "one": "에이전트 세션 {count}개",
+        "few": "에이전트 세션 {count}개",
+        "other": "에이전트 세션 {count}개"
+      },
+      "sessions": {
+        "one": "세션 {count}개",
+        "few": "세션 {count}개",
+        "other": "세션 {count}개"
+      },
+      "agents": {
+        "one": "에이전트 세션 {count}개",
+        "few": "에이전트 세션 {count}개",
+        "other": "에이전트 세션 {count}개"
+      },
+      "forks": {
+        "one": "분기 {count}개",
+        "few": "분기 {count}개",
+        "other": "분기 {count}개"
+      }
+    },
+    "titleGeneration": {
+      "generate": "제목 생성",
+      "regenerate": "제목 다시 생성",
+      "pending": "제목 생성 중…",
+      "failed": "제목을 생성하지 못했습니다."
+    },
     "selectAvailableTitleModel": "Claudian 설정에서 사용 가능한 제목 생성 모델을 선택하세요.",
     "rewind": {
       "confirmMessage": "이 시점으로 되감을까요? 이 메시지 이후의 파일 변경 사항이 덮어쓰이거나 삭제될 수 있으며, 되돌릴 수 없습니다.",
@@ -63,13 +98,25 @@
       "failed": "분기 실패: {error}",
       "unavailableStreaming": "스트리밍 중에는 분기할 수 없습니다",
       "unavailableNoUuid": "분기 불가: 메시지 식별자가 없습니다",
-      "unavailableNotLatest": "이 공급자는 최신 응답에서만 분기할 수 있습니다",
       "errorCLIOutdated": "대화를 분기하려면 {cli}을(를) 업데이트하세요",
       "errorHistoryUnavailable": "기본 기록을 사용할 수 없습니다",
       "errorInvalidFork": "공급자가 잘못된 분기를 반환했습니다",
       "errorMessageNotFound": "메시지를 찾을 수 없습니다",
       "errorNoSession": "사용 가능한 세션 ID가 없습니다",
       "errorNoActiveTab": "활성 탭이 없습니다"
+    },
+    "branching": {
+      "previous": "이전 분기",
+      "next": "다음 분기",
+      "fromPrompt": "이 프롬프트에서 분기",
+      "position": "분기 {count}개 중 {index}번째",
+      "busy": "현재 응답이 끝날 때까지 기다려 주세요.",
+      "noPrevious": "이전 분기가 없습니다.",
+      "noNext": "다음 분기가 없습니다.",
+      "savedRequired": "이 프롬프트를 저장한 후에 분기할 수 있습니다.",
+      "collapseSide": "대화 분기를 바꾸기 전에 사이드 채팅을 접어 주세요.",
+      "clearDraft": "대화 분기를 바꾸기 전에 초안을 저장하거나 지워 주세요.",
+      "reconcileFailed": "대화 분기를 동기화하지 못했습니다: {error}"
     },
     "quote": {
       "buttonLabel": "인용"
@@ -81,6 +128,12 @@
     "mermaid": {
       "diagramAlt": "Mermaid 다이어그램",
       "showSource": "다이어그램 소스 보기"
+    },
+    "widget": {
+      "generating": "시각 자료 생성 중…",
+      "frameTitle": "인터랙티브 위젯",
+      "showSource": "위젯 소스 보기",
+      "scriptError": "위젯 스크립트 오류: {message}"
     },
     "backgroundTasks": {
       "title": "백그라운드 작업",
@@ -198,6 +251,9 @@
     "showEarlierMessages": "이전 메시지 표시",
     "renderFailed": "메시지 내용을 표시하지 못했습니다.",
     "interruptedHint": "· Claudian이 대신 무엇을 할까요?",
+    "sessionRuntime": {
+      "stateNotSaved": "세션 상태를 저장하지 못했습니다. 상태는 메모리에 남아 있습니다."
+    },
     "sessions": {
       "empty": "대화 없음",
       "noMatch": "일치하는 세션 없음",
@@ -220,7 +276,9 @@
       "missingPath": "연결된 콘텐츠: {path}. 콘텐츠 없음",
       "noContent": "연결된 콘텐츠 없음",
       "missingNotice": "연결된 콘텐츠를 찾을 수 없습니다: {path}",
-      "openFailed": "연결된 콘텐츠를 열지 못했습니다: {error}"
+      "openFailed": "연결된 콘텐츠를 열지 못했습니다: {error}",
+      "updatePathsFailed": "연결된 콘텐츠의 경로를 업데이트하지 못했습니다",
+      "updatePinnedFailed": "고정된 연결 콘텐츠를 업데이트하지 못했습니다"
     },
     "selectedContext": {
       "line": "{count}줄 선택됨",
@@ -303,6 +361,11 @@
       "agentCount": "Agent {count}개",
       "agentCountPlural": "Agent {count}개"
     },
+    "antigravityTurnFailed": "Antigravity가 이 요청을 실행하지 못했습니다.",
+    "throughput": {
+      "reasoning": "추론 토큰 {count}개",
+      "firstOutput": "첫 출력까지 {time}"
+    },
     "subagentUI": {
       "taskCompleted": "백그라운드 작업이 완료되었습니다.",
       "taskStopped": "백그라운드 작업이 중지되었습니다.",
@@ -347,7 +410,7 @@
       "current": "권한 모드: {mode}",
       "changeFailed": "권한 모드를 변경하지 못했습니다",
       "antigravity": {
-        "autoDesc": "샌드박스 명령어와 편집을 자동 승인하고(보관함 밖 일부 편집 포함), 위험도가 높은 접근은 검토"
+        "autoDesc": "agy 규칙에 따라 샌드박스 명령어와 편집을 자동 승인하고(보관함 밖 일부 편집 포함), 위험도가 높은 접근은 검토"
       },
       "claude": {
         "autoDesc": "Claude가 권한 결정",
@@ -644,6 +707,7 @@
       "guidance": "제공자 설정에서 활성화된 모델을 선택하세요. 검색에 실패했다면 모델 목록을 새로고침하세요.",
       "model": "모델",
       "empty": "사용 가능한 모델이 없습니다. 제공자 설정을 확인하고 검색에 실패했다면 모델 목록을 새로고침하세요.",
+      "changeModel": "모델 변경 ({label})",
       "changeModelFailed": "모델을 변경하지 못했습니다",
       "defaultEffort": "기본값",
       "effortLabel": "사고 수준 {label}",
@@ -655,6 +719,7 @@
       "speed": "속도",
       "speedActive": "속도 {label}",
       "standard": "표준",
+      "extraHigh": "매우 높음",
       "changeTierFailed": "서비스 등급을 변경하지 못했습니다"
     },
     "navigation": {
@@ -834,7 +899,10 @@
       "providers": "제공자",
       "skills": "스킬"
     },
+    "saveFailed": "설정을 저장할 수 없습니다.",
+    "refreshFailed": "설정은 저장되었지만 화면을 새로 고칠 수 없습니다.",
     "providerSettings": {
+      "loading": "{provider} 설정을 불러오는 중…",
       "unavailable": "제공자 설정을 사용할 수 없습니다.",
       "loadFailed": "제공자 설정을 불러올 수 없습니다: {message}"
     },
@@ -904,6 +972,10 @@
       "desc": "Approve for me 및 Ask for approval 모드의 파일 접근 권한입니다. 읽기 전용은 편집할 때마다 확인을 요청하며, Full access에서는 무시됩니다."
     },
     "environment": "환경",
+    "environmentReview": "다음 변수가 속한 환경을 확인하세요: {names}",
+    "environmentApplied": "환경 변수를 적용했습니다.",
+    "environmentSaveFailed": "환경 변수를 업데이트하지 못했습니다.",
+    "environmentRefreshFailed": "환경 변수를 저장했지만 일부 설정을 화면에 반영하지 못했습니다.",
     "sharedEnvironment": {
       "name": "공유 환경",
       "desc": "모든 제공자가 공유하는 런타임 환경 변수입니다. PATH, 프록시, 인증서, 임시 디렉터리 변수에 사용하세요."
@@ -931,6 +1003,12 @@
         "update": "업데이트",
         "cancel": "취소"
       },
+      "saved": "환경 스니펫 “{name}”을 저장했습니다",
+      "updated": "환경 스니펫 “{name}”을 업데이트했습니다",
+      "deleted": "환경 스니펫 “{name}”을 삭제했습니다",
+      "saveFailed": "환경 스니펫을 저장하지 못했습니다.",
+      "updateFailed": "환경 스니펫을 업데이트하지 못했습니다.",
+      "refreshFailed": "환경 스니펫을 저장했지만 설정을 새로 고치지 못했습니다.",
       "insertFailed": "스니펫을 삽입하지 못했습니다",
       "deleteConfirm": "\"{name}\" 환경 변수 스니펫을 삭제할까요?",
       "deleteFailed": "스니펫을 삭제하지 못했습니다"
@@ -974,9 +1052,12 @@
       "left": "왼쪽",
       "right": "오른쪽"
     },
-    "enableAutoScroll": {
+    "autoScrollMode": {
       "name": "스트리밍 중 자동 스크롤",
-      "desc": "Claude가 응답을 스트리밍하는 동안 자동으로 아래로 스크롤합니다. 비활성화하면 상단에 머물러 처음부터 읽을 수 있습니다."
+      "desc": "위로 스크롤하면 일시 정지됩니다. ‘항상 따라가기’에서는 맨 아래로 돌아가면 다시 시작됩니다.",
+      "off": "끄기",
+      "prompt": "내 최근 메시지 표시 유지",
+      "always": "항상 따라가기"
     },
     "enableFlavorTexts": {
       "name": "재치 있는 대기 메시지",
@@ -985,6 +1066,10 @@
     "deferMathRenderingDuringStreaming": {
       "name": "스트리밍 중 수식 렌더링 지연",
       "desc": "응답이 스트리밍되는 동안 원본 LaTeX를 표시하고 각 텍스트 블록이 완료되면 수식을 한 번 렌더링합니다."
+    },
+    "enableWidgets": {
+      "name": "인터랙티브 위젯",
+      "desc": "답변에 차트, 다이어그램, 인터랙티브 설명을 표시합니다. 위젯은 보관함과 웹에 접근할 수 없는 샌드박스에서 실행되지만 WebRTC나 DNS 조회를 완전히 차단하지는 못합니다. 끄면 위젯 코드를 코드로 표시합니다."
     },
     "pluginRenderedFenceLanguages": {
       "name": "플러그인으로 렌더링할 코드 블록 언어",
@@ -1039,7 +1124,7 @@
     },
     "modelPicker": {
       "name": "표시할 모델",
-      "desc": "채팅 선택기에서 사용할 모델을 선택합니다. 드래그하여 순서를 바꿀 수 있으며, 제공자는 현재 사용 가능한 첫 번째 모델을 기본값으로 사용합니다. 이 제공자를 사용하려면 모델을 하나 이상 선택하세요.",
+      "desc": "이 제공자를 사용하려면 모델을 하나 이상 선택하세요. 모델을 드래그하여 채팅 선택기의 표시 순서를 바꿀 수 있습니다. 새 채팅에서는 마지막으로 선택한 모델을 사용합니다. 해당 모델을 사용할 수 없으면 이 제공자의 목록에서 사용 가능한 첫 번째 모델을 사용합니다.",
       "browse": "모델 찾아보기",
       "filterLabel": "{provider} 모델 필터",
       "searchPlaceholder": "모델, 제공자 또는 ID로 필터…",
@@ -1055,9 +1140,12 @@
       "available": "{count}개 사용 가능",
       "noneDiscovered": "아직 발견된 모델이 없습니다",
       "selected": "선택됨 ({count})",
+      "aliasSaveFailed": "모델 별칭을 저장하지 못했습니다. 다시 시도하세요.",
+      "selectionSaveFailed": "선택한 모델을 저장하지 못했습니다. 다시 시도하세요.",
+      "refreshFailed": "저장했지만 일부 모델 설정을 화면에 반영하지 못했습니다.",
+      "reconcileFailed": "{provider} 모델을 업데이트하지 못했습니다.",
       "clearAllLabel": "선택한 {provider} 모델 모두 지우기",
       "reorderLabel": "{model} 순서 변경. 드래그하거나 위/아래 화살표 키를 사용하세요",
-      "default": "기본값",
       "unavailable": "사용 불가",
       "aliasLabel": "별칭 (선택)",
       "removeLabel": "{model} 제거",
@@ -1109,10 +1197,6 @@
         "concise": "간결",
         "detailed": "상세",
         "off": "끄기"
-      },
-      "ultraEffort": {
-        "name": "Ultra 추론 강도 활성화",
-        "desc": "Ultra를 지원하는 Codex 모델의 추론 강도 선택기에 Ultra를 표시합니다. Ultra는 최대 수준의 추론과 자동 작업 위임을 사용합니다."
       },
       "environment": {
         "name": "Codex 환경",
@@ -1274,17 +1358,22 @@
           "instructions": "지침이 없습니다. 파일에 추가한 뒤 다시 동기화하세요.",
           "unreadable": "프론트매터를 읽을 수 없습니다. 파일을 수정한 뒤 다시 동기화하세요.",
           "sharedConflict": "\"{name}\" 공유 스킬이 이미 있습니다.",
-          "itemConflict": "다른 항목에서도 \"{name}\" 이름을 이미 사용 중입니다."
+          "itemConflict": "다른 항목에서도 \"{name}\" 이름을 이미 사용 중입니다.",
+          "linkChange": "이 스킬을 이동하면 다음 링크의 대상이 바뀔 수 있습니다 ({paths}).",
+          "sharedUnavailable": "공유 스킬 “{name}”을 읽을 수 없습니다. 다른 이름을 선택하거나 접근 권한을 확인하세요."
         },
         "options": {
           "fix": "수정",
           "replace": "공유 스킬 교체",
           "discard": "버리기(휴지통으로 이동)",
-          "keep": "명령어로 유지"
+          "keep": "명령어로 유지",
+          "allowLinkChange": "이 링크를 포함하여 이동"
         },
         "continue": "계속",
         "confirmTitle": ".claude/skills를 링크로 바꿀까요?",
         "confirmBody": ".claude/skills가 .agents/skills로의 링크로 바뀝니다. 되돌릴 수 없습니다.",
+        "changed": "미리보기 이후 보관함이 변경되었습니다. 다시 동기화하세요.",
+        "restoreFailed": "{backup}을(를) {original}(으)로 복원하지 못했습니다. {error}",
         "repairBody": ".claude/skills는 .agents/skills로의 링크로 바뀝니다. 현재 가리키는 폴더는 변경되지 않습니다.",
         "linkBody": ".claude/skills를 .agents/skills로의 링크로 만들어 Claude Code가 공유 스킬을 사용하게 합니다. 파일은 이동하지 않습니다.",
         "linkWithItemsBody": "명령어가 스킬로 변환된 뒤 .claude/skills가 .agents/skills를 가리키는 링크로 생성됩니다. 되돌릴 수 없습니다.",
@@ -1306,6 +1395,8 @@
         "name": "WSL 배포판 재정의",
         "desc": "선택적 고급 설정입니다. 비워 두면 가능한 경우 WSL 작업 공간 경로에서 배포판을 추론하고, 그렇지 않으면 기본 WSL 배포판을 사용합니다."
       },
+      "saveFailed": "실행 설정을 저장할 수 없습니다. 다시 시도하세요.",
+      "refreshFailed": "실행 설정을 저장했지만 설치 정보를 새로 고칠 수 없습니다.",
       "wslWindowsPath": "WSL 모드에서는 Windows 실행 파일 경로가 아니라 Linux 명령어 또는 Linux 절대 경로를 입력해야 합니다."
     },
     "notifyOnTurnComplete": {

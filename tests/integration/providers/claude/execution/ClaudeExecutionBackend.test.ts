@@ -175,6 +175,33 @@ describe('ClaudeExecutionBackend', () => {
     }
   });
 
+  it('waits for the persistent query to finish for every concurrent disposal caller', async () => {
+    const end = deferred<null>();
+    sdkMock.setMockMessages([
+      { type: 'system', subtype: 'init', session_id: 'shutdown' },
+      { type: 'result', subtype: 'success' },
+      end.promise,
+    ]);
+    const session = new ClaudeExecutionBackend((await createHost()).host.getRuntimeHost('claude'))
+      .createSession(createConfig());
+    try {
+      await collectEvents(session.execute(createRequest()).events);
+      const statusAtSettlement: string[] = [];
+      const dispose = () => session.dispose().then(() => { statusAtSettlement.push(session.getSnapshot().status); });
+      const closing = Promise.all([dispose(), dispose()]);
+      expect(sdkMock.getLastResponse()?.interrupt).toHaveBeenCalledTimes(1);
+      // The query has not ended. A macrotask bounds the settlement that must not happen.
+      await new Promise(resolve => setImmediate(resolve));
+      expect(statusAtSettlement).toEqual([]);
+      end.resolve(null);
+      await closing;
+      expect(statusAtSettlement).toEqual(['disposed', 'disposed']);
+    } finally {
+      end.resolve(null);
+      await session.dispose();
+    }
+  });
+
   it('does not publish a second error for a result after its synthetic assistant failure', async () => {
     const query = createScriptedPersistentQuery([[
       { type: 'system', subtype: 'init', session_id: 'session-result' },
@@ -3201,7 +3228,7 @@ describe('ClaudeExecutionSession steering', () => {
       const next = nextInput();
       // Native reports the interrupt asynchronously; input sent before it would be tagged as the interrupted turn.
       // The bound only limits waiting for input that a correct session holds back.
-      await Promise.race([next, interruptRequested.promise.then(() => new Promise(resolve => setTimeout(resolve, 50)))]);
+      await Promise.race([next, interruptRequested.promise.then(() => new Promise(resolve => setImmediate(resolve)))]);
       yield { type: 'result', subtype: 'success', queued_turn_count: 0 };
       const second = await next;
       yield replayOf(second);

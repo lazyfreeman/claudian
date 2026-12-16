@@ -81,7 +81,7 @@ it('keeps finalized collapsed thinking lazy and renders its final math on expans
   state.currentContentEl = host;
   const subagents = new SubagentManager(() => undefined);
   const stream = new StreamController({
-    plugin: await createChatFeatureHost({ app, settings: { ...settings, deferMathRenderingDuringStreaming: true, enableAutoScroll: true } }),
+    plugin: await createChatFeatureHost({ app, settings: { ...settings, deferMathRenderingDuringStreaming: true } }),
     state, renderer, subagentManager: subagents, getMessagesEl: () => host, updateQueueIndicator: () => undefined,
   });
   const readHeight = vi.fn(() => 1000);
@@ -301,7 +301,14 @@ it('leaves an embedded image inside an authored link to the link', async () => {
   const link = within(host).getByRole('link');
   expect(within(link).getByRole('img', { name: 'photo' })).toBeDefined();
   expect(within(host).queryByRole('button')).toBeNull();
+  // Observe the click before the browser follows the link. jsdom cannot navigate to another page.
+  let followsLink = false;
+  link.addEventListener('click', event => {
+    followsLink = !event.defaultPrevented;
+    event.preventDefault();
+  }, { once: true });
   fireEvent.click(within(link).getByRole('img', { name: 'photo' }));
+  expect(followsLink).toBe(true);
   expect(within(document.body).queryByRole('dialog')).toBeNull();
 });
 

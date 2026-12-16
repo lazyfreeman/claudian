@@ -27,6 +27,41 @@
     "selectAvailableModel": "Selecione um modelo disponível antes de enviar.",
     "reloadingHistory": "Este chat foi alterado fora do Claudian e está sendo recarregado. Envie novamente quando terminar.",
     "changedOutsideWithBackgroundTask": "Este chat continuou fora do Claudian enquanto uma tarefa em segundo plano da sessão anterior ainda está em execução. Pare a tarefa ou aguarde até que termine e envie novamente.",
+    "lineage": {
+      "created": "Criada em",
+      "lastActive": "Última atividade",
+      "startedBy": "Iniciada por",
+      "forkedFrom": "Derivada de",
+      "started": "Iniciadas",
+      "forked": "Derivadas",
+      "openParent": "Abrir sessão de origem",
+      "agentSessions": {
+        "one": "{count} sessão de agente",
+        "few": "{count} sessões de agente",
+        "other": "{count} sessões de agente"
+      },
+      "sessions": {
+        "one": "{count} sessão",
+        "few": "{count} sessões",
+        "other": "{count} sessões"
+      },
+      "agents": {
+        "one": "{count} sessão de agente",
+        "few": "{count} sessões de agente",
+        "other": "{count} sessões de agente"
+      },
+      "forks": {
+        "one": "{count} ramificação",
+        "few": "{count} ramificações",
+        "other": "{count} ramificações"
+      }
+    },
+    "titleGeneration": {
+      "generate": "Gerar título",
+      "regenerate": "Gerar título novamente",
+      "pending": "Gerando título…",
+      "failed": "Não foi possível gerar o título."
+    },
     "selectAvailableTitleModel": "Selecione um modelo de título disponível nas configurações do Claudian.",
     "rewind": {
       "confirmMessage": "Retroceder até este ponto? As alterações de arquivos após esta mensagem podem ser sobrescritas ou removidas. Esta ação não pode ser desfeita.",
@@ -63,13 +98,25 @@
       "failed": "Falha ao bifurcar: {error}",
       "unavailableStreaming": "Não é possível bifurcar durante a transmissão",
       "unavailableNoUuid": "Não é possível bifurcar: identificadores de mensagem ausentes",
-      "unavailableNotLatest": "Este provedor só pode bifurcar a partir da resposta mais recente",
       "errorCLIOutdated": "Atualize {cli} para bifurcar conversas",
       "errorHistoryUnavailable": "O histórico nativo não está disponível",
       "errorInvalidFork": "O provedor retornou uma bifurcação inválida",
       "errorMessageNotFound": "Mensagem não encontrada",
       "errorNoSession": "Nenhum ID de sessão disponível",
       "errorNoActiveTab": "Nenhuma aba ativa"
+    },
+    "branching": {
+      "previous": "Ramo anterior",
+      "next": "Próximo ramo",
+      "fromPrompt": "Criar um ramo a partir desta mensagem",
+      "position": "Ramo {index} de {count}",
+      "busy": "Aguarde a conclusão da resposta atual.",
+      "noPrevious": "Não há um ramo anterior.",
+      "noNext": "Não há um próximo ramo.",
+      "savedRequired": "Você poderá criar um ramo depois que esta mensagem for salva.",
+      "collapseSide": "Recolha o chat lateral antes de mudar de ramo.",
+      "clearDraft": "Salve ou limpe o rascunho antes de mudar de ramo.",
+      "reconcileFailed": "Não foi possível sincronizar o ramo da conversa: {error}"
     },
     "quote": {
       "buttonLabel": "Citar"
@@ -81,6 +128,12 @@
     "mermaid": {
       "diagramAlt": "Diagrama Mermaid",
       "showSource": "Mostrar código-fonte do diagrama"
+    },
+    "widget": {
+      "generating": "Gerando visualização…",
+      "frameTitle": "Widget interativo",
+      "showSource": "Mostrar o código do widget",
+      "scriptError": "Erro de script do widget: {message}"
     },
     "backgroundTasks": {
       "title": "Tarefas em segundo plano",
@@ -198,6 +251,9 @@
     "showEarlierMessages": "Mostrar mensagens anteriores",
     "renderFailed": "Não foi possível exibir o conteúdo da mensagem.",
     "interruptedHint": "· O que o Claudian deve fazer em vez disso?",
+    "sessionRuntime": {
+      "stateNotSaved": "Não foi possível salvar o estado da sessão. Ele permanece na memória."
+    },
     "sessions": {
       "empty": "Nenhuma conversa",
       "noMatch": "Nenhuma sessão correspondente",
@@ -220,7 +276,9 @@
       "missingPath": "Conteúdo vinculado: {path}. Conteúdo ausente",
       "noContent": "Nenhum conteúdo vinculado",
       "missingNotice": "Conteúdo vinculado ausente: {path}",
-      "openFailed": "Não foi possível abrir o conteúdo vinculado: {error}"
+      "openFailed": "Não foi possível abrir o conteúdo vinculado: {error}",
+      "updatePathsFailed": "Não foi possível atualizar os caminhos do conteúdo vinculado",
+      "updatePinnedFailed": "Não foi possível atualizar o conteúdo vinculado fixado"
     },
     "selectedContext": {
       "line": "{count} linha selecionada",
@@ -303,6 +361,11 @@
       "agentCount": "{count} Agent",
       "agentCountPlural": "{count} Agents"
     },
+    "antigravityTurnFailed": "O Antigravity não conseguiu executar esta solicitação.",
+    "throughput": {
+      "reasoning": "{count} tokens de raciocínio",
+      "firstOutput": "Primeira saída em {time}"
+    },
     "subagentUI": {
       "taskCompleted": "Tarefa em segundo plano concluída.",
       "taskStopped": "Tarefa em segundo plano interrompida.",
@@ -347,7 +410,7 @@
       "current": "Modo de permissões: {mode}",
       "changeFailed": "Não foi possível alterar o modo de permissões",
       "antigravity": {
-        "autoDesc": "Aprovar comandos em sandbox e edições, incluindo algumas fora do cofre; revisar acessos mais arriscados"
+        "autoDesc": "Aprovar comandos em sandbox e edições conforme as regras do agy, incluindo algumas fora do cofre. Revisar acessos de maior risco"
       },
       "claude": {
         "autoDesc": "O Claude decide as permissões",
@@ -644,6 +707,7 @@
       "guidance": "Escolha um modelo ativado nas configurações do provedor. Se a descoberta falhou, atualize a lista de modelos.",
       "model": "Modelo",
       "empty": "Nenhum modelo disponível. Verifique as configurações do provedor e atualize a lista de modelos se a descoberta falhou.",
+      "changeModel": "Alterar modelo ({label})",
       "changeModelFailed": "Não foi possível alterar o modelo",
       "defaultEffort": "Padrão",
       "effortLabel": "esforço de raciocínio {label}",
@@ -655,6 +719,7 @@
       "speed": "Velocidade",
       "speedActive": "velocidade {label}",
       "standard": "Padrão",
+      "extraHigh": "Muito alto",
       "changeTierFailed": "Não foi possível alterar o nível de serviço"
     },
     "navigation": {
@@ -834,7 +899,10 @@
       "providers": "Provedores",
       "skills": "Skills"
     },
+    "saveFailed": "Não foi possível salvar as configurações.",
+    "refreshFailed": "As configurações foram salvas, mas não foi possível atualizar a visualização.",
     "providerSettings": {
+      "loading": "Carregando as configurações de {provider}…",
       "unavailable": "As configurações do provedor não estão disponíveis.",
       "loadFailed": "Não foi possível carregar as configurações do provedor: {message}"
     },
@@ -904,6 +972,10 @@
       "desc": "Acesso a arquivos nos modos Approve for me e Ask for approval. Somente leitura pede aprovação antes de cada edição; Full access ignora esta opção."
     },
     "environment": "Ambiente",
+    "environmentReview": "Verifique a qual ambiente pertencem estas variáveis: {names}",
+    "environmentApplied": "Variáveis de ambiente aplicadas.",
+    "environmentSaveFailed": "Não foi possível atualizar as variáveis de ambiente.",
+    "environmentRefreshFailed": "Variáveis de ambiente salvas, mas alguns controles não foram atualizados.",
     "sharedEnvironment": {
       "name": "Ambiente compartilhado",
       "desc": "Variáveis de runtime neutras, compartilhadas por todos os provedores. Use para variáveis de PATH, proxy, certificados e arquivos temporários."
@@ -931,6 +1003,12 @@
         "update": "Atualizar",
         "cancel": "Cancelar"
       },
+      "saved": "Trecho de ambiente “{name}” salvo",
+      "updated": "Trecho de ambiente “{name}” atualizado",
+      "deleted": "Trecho de ambiente “{name}” excluído",
+      "saveFailed": "Não foi possível salvar o trecho de ambiente.",
+      "updateFailed": "Não foi possível atualizar o trecho de ambiente.",
+      "refreshFailed": "Trecho de ambiente salvo, mas não foi possível atualizar a exibição das configurações.",
       "insertFailed": "Falha ao inserir o snippet",
       "deleteConfirm": "Excluir o snippet de ambiente \"{name}\"?",
       "deleteFailed": "Falha ao excluir o snippet"
@@ -974,9 +1052,12 @@
       "left": "Esquerda",
       "right": "Direita"
     },
-    "enableAutoScroll": {
+    "autoScrollMode": {
       "name": "Rolagem automática durante o streaming",
-      "desc": "Rolar automaticamente para baixo enquanto o Claude transmite respostas. Desativar para ficar no topo e ler desde o início."
+      "desc": "Role para cima para pausar. Com “Sempre acompanhar”, volte ao fim para retomar a rolagem.",
+      "off": "Desativada",
+      "prompt": "Manter sua última mensagem visível",
+      "always": "Sempre acompanhar"
     },
     "enableFlavorTexts": {
       "name": "Mensagens de espera divertidas",
@@ -985,6 +1066,10 @@
     "deferMathRenderingDuringStreaming": {
       "name": "Adiar renderização matemática durante o streaming",
       "desc": "Mostrar LaTeX bruto enquanto a resposta é transmitida e renderizar a matemática uma vez quando cada bloco de texto terminar."
+    },
+    "enableWidgets": {
+      "name": "Widgets interativos",
+      "desc": "Permite que as respostas mostrem gráficos, diagramas e explicações interativas. Os widgets rodam em uma sandbox sem acesso ao seu cofre nem à web, embora não consigam bloquear totalmente WebRTC ou consultas DNS. Desative para mostrar o código dos widgets como código."
     },
     "pluginRenderedFenceLanguages": {
       "name": "Linguagens de blocos de código renderizadas por plugins",
@@ -1039,7 +1124,7 @@
     },
     "modelPicker": {
       "name": "Modelos visíveis",
-      "desc": "Escolha quais modelos ficam disponíveis no seletor do chat. Arraste para reordená-los; o provedor usa o primeiro modelo utilizável no momento como padrão. Selecione pelo menos um modelo para usar este provedor.",
+      "desc": "Selecione pelo menos um modelo para usar este provedor. Arraste os modelos para mudar a ordem no seletor do chat. Novos chats usam o último modelo que você selecionou se ele estiver disponível. Caso contrário, este provedor usa o primeiro modelo disponível.",
       "browse": "Explorar modelos",
       "filterLabel": "Filtrar modelos {provider}",
       "searchPlaceholder": "Filtrar por modelo, provedor ou ID...",
@@ -1055,9 +1140,12 @@
       "available": "{count} disponíveis",
       "noneDiscovered": "Nenhum modelo descoberto ainda",
       "selected": "Selecionados ({count})",
+      "aliasSaveFailed": "Não foi possível salvar o apelido do modelo. Tente novamente.",
+      "selectionSaveFailed": "Não foi possível salvar a seleção de modelos. Tente novamente.",
+      "refreshFailed": "Alterações salvas, mas alguns controles de modelos não foram atualizados.",
+      "reconcileFailed": "Não foi possível atualizar os modelos de {provider}.",
       "clearAllLabel": "Limpar todos os modelos {provider} selecionados",
       "reorderLabel": "Reordenar {model}; arraste ou use as teclas de seta para cima e para baixo",
-      "default": "Padrão",
       "unavailable": "Indisponível",
       "aliasLabel": "Alias (opcional)",
       "removeLabel": "Remover {model}",
@@ -1109,10 +1197,6 @@
         "concise": "Conciso",
         "detailed": "Detalhado",
         "off": "Desativado"
-      },
-      "ultraEffort": {
-        "name": "Ativar esforço ultra",
-        "desc": "Exibe Ultra no seletor de esforço para modelos Codex compatíveis. Ultra usa o raciocínio máximo com delegação automática de tarefas."
       },
       "environment": {
         "name": "Ambiente do Codex",
@@ -1274,17 +1358,22 @@
           "instructions": "Sem instruções. Adicione-as ao arquivo e sincronize novamente.",
           "unreadable": "Não é possível ler o frontmatter. Corrija o arquivo e sincronize novamente.",
           "sharedConflict": "Já existe um skill compartilhado chamado \"{name}\".",
-          "itemConflict": "Outro item também se chama \"{name}\"."
+          "itemConflict": "Outro item também se chama \"{name}\".",
+          "linkChange": "Mover esta habilidade pode mudar o destino destes links ({paths}).",
+          "sharedUnavailable": "Não foi possível ler a habilidade compartilhada “{name}”. Escolha outro nome ou verifique as permissões de acesso."
         },
         "options": {
           "fix": "Corrigir",
           "replace": "Substituir o skill compartilhado",
           "discard": "Descartar (mover para a lixeira)",
-          "keep": "Manter como comando"
+          "keep": "Manter como comando",
+          "allowLinkChange": "Mover com estes links"
         },
         "continue": "Continuar",
         "confirmTitle": "Substituir .claude/skills por um link?",
         "confirmBody": ".claude/skills será substituído por um link para .agents/skills. Isso não pode ser desfeito.",
+        "changed": "O cofre mudou desde a prévia. Sincronize novamente.",
+        "restoreFailed": "Não foi possível restaurar {backup} em {original}. {error}",
         "repairBody": ".claude/skills será substituído por um link para .agents/skills. A pasta para a qual ele aponta agora não é alterada.",
         "linkBody": "Cria .claude/skills como um link para .agents/skills para que o Claude Code use os skills compartilhados. Nenhum arquivo é movido.",
         "linkWithItemsBody": "Os comandos viram skills e depois .claude/skills é criado como um link para .agents/skills. Isso não pode ser desfeito.",
@@ -1306,6 +1395,8 @@
         "name": "Substituição de distro WSL",
         "desc": "Substituição avançada opcional. Deixe vazio para inferir a distro a partir de um caminho de workspace WSL quando possível; caso contrário, usa a distro WSL padrão."
       },
+      "saveFailed": "Não foi possível salvar as configurações de inicialização. Tente novamente.",
+      "refreshFailed": "As configurações de inicialização foram salvas, mas não foi possível atualizar a instalação.",
       "wslWindowsPath": "O modo WSL espera um comando Linux ou caminho absoluto Linux, não um caminho de executável do Windows."
     },
     "notifyOnTurnComplete": {

@@ -31,16 +31,18 @@ export interface TurnQueueDeps {
  * scheduled continuation that dispatches it, and its return to the composer or a steer.
  */
 export class TurnQueue {
-  readonly #write: (value: QueuedMessage | null) => void;
-  #scheduled: { conversationId: string | null; timer: number | null } | null = null;
+  #message: QueuedMessage | null = null;
+  #scheduled: { conversationId: string | null; timer: number } | null = null;
 
-  constructor(private readonly deps: TurnQueueDeps) {
-    const write = deps.state.claimQueuedMessageWriter();
-    this.#write = value => { write(value); deps.onWorkChanged?.(); };
-  }
+  constructor(private readonly deps: TurnQueueDeps) {}
 
   get message(): QueuedMessage | null {
-    return this.deps.state.queuedMessage;
+    return this.#message;
+  }
+
+  #write(message: QueuedMessage | null): void {
+    this.#message = message;
+    this.deps.onWorkChanged?.();
   }
 
   enqueue(message: QueuedMessage): void {
@@ -99,10 +101,9 @@ export class TurnQueue {
     if (this.#scheduled) return true;
 
     // The visible queue retains ownership until the scheduled callback enters a turn.
-    const reservation = { conversationId: state.currentConversationId, timer: null as number | null };
-    this.#scheduled = reservation;
-    reservation.timer = window.setTimeout(
-      () => {
+    const reservation = {
+      conversationId: state.currentConversationId,
+      timer: window.setTimeout(() => {
         if (this.#scheduled !== reservation) return;
         if (state.currentConversationId !== reservation.conversationId
           || state.isRewinding) {
@@ -133,15 +134,15 @@ export class TurnQueue {
           this.deps.onContinuationFailed();
         })
           .finally(() => queuedMessage.onDelivery?.(false));
-      },
-      0
-    );
+      }, 0),
+    };
+    this.#scheduled = reservation;
     return true;
   }
 
   cancelScheduled(): void {
     if (!this.#scheduled) return;
-    if (this.#scheduled.timer !== null) window.clearTimeout(this.#scheduled.timer);
+    window.clearTimeout(this.#scheduled.timer);
     this.#scheduled = null;
   }
 
@@ -161,8 +162,8 @@ export class TurnQueue {
         kind: 'queued', message: this.message, canSteer: this.deps.steering.canSteer, steerShortcut: this.deps.getSteerShortcut(),
       };
     }
-    const pendingSteer = this.deps.steering.current;
-    return pendingSteer?.uiState === 'visible' ? { kind: 'steering', message: pendingSteer.message } : null;
+    const message = this.deps.steering.visibleMessage;
+    return message ? { kind: 'steering', message } : null;
   }
 
   updateIndicator(): void {

@@ -4,7 +4,7 @@ import { getUserDisplayText } from '@/core/prompt/promptContext';
 import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { DEFAULT_CHAT_PROVIDER_ID, type ProviderCapabilities, type ProviderSubagentLifecycleAdapter } from '@/core/providers/types';
 import type { ChatMessage, ImageAttachment, SubagentInfo, ToolCallInfo } from '@/core/types';
-import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import type { ChatSessionHost } from '@/features/chat/ChatSessionHost';
 import { renderCitationGroup } from '@/features/chat/rendering/CitationRenderer';
 import { MarkdownContentRenderer, type RenderContentOptions } from '@/features/chat/rendering/markdown/MarkdownContentRenderer';
 import { getImagePreview } from '@/features/chat/rendering/markdown/previewableImages';
@@ -36,6 +36,10 @@ import { t } from '@/i18n/i18n';
 import { imageAttachmentPreview, ImagePreviewModal, type ImagePreviewSource } from '@/shared/modals/ImagePreviewModal';
 import { registerFileLinkHandler } from '@/utils/fileLink';
 
+
+function isHiddenPrompt(msg: ChatMessage): boolean {
+  return msg.role === 'user' && msg.displayContent === '' && !msg.images?.length;
+}
 
 /** Rendering hooks reconnect live tool cards to their session owners. */
 export interface LiveTranscriptOptions {
@@ -111,8 +115,8 @@ export interface ContentSurface {
 }
 
 export class MessageRenderer {
-  private readonly app: ChatFeatureHost['app'];
-  private readonly plugin: ChatFeatureHost;
+  private readonly app: ChatSessionHost['app'];
+  private readonly plugin: ChatSessionHost;
   private readonly messagesEl: HTMLElement;
   private readonly getCapabilities: () => ProviderCapabilities;
   private readonly messageEls = new Map<string, HTMLElement>();
@@ -141,7 +145,7 @@ export class MessageRenderer {
   }
 
   constructor(
-    plugin: ChatFeatureHost,
+    plugin: ChatSessionHost,
     component: Component,
     messagesEl: HTMLElement,
     rewindCallback?: MessageActionCallbacks['rewind'],
@@ -156,7 +160,7 @@ export class MessageRenderer {
     this.#openConversation = openConversation;
     this.plugin = plugin;
     this.messagesEl = messagesEl;
-    this.follow = new TranscriptFollow(messagesEl, () => plugin.settings);
+    this.follow = new TranscriptFollow(messagesEl, () => plugin.settings.autoScrollMode);
     this.getCapabilities = getCapabilities ?? (() => ({
       providerId: DEFAULT_CHAT_PROVIDER_ID,
       supportsNativeHistory: false,
@@ -167,10 +171,7 @@ export class MessageRenderer {
       supportsTurnSteer: false,
       reasoningControl: 'none' as const,
     }));
-    this.#markdown = new MarkdownContentRenderer(
-      this.app, component, messagesEl, () => this.plugin.settings.mediaFolder,
-      () => this.plugin.settings.pluginRenderedFenceLanguages,
-    );
+    this.#markdown = new MarkdownContentRenderer(this.app, component, messagesEl, () => this.plugin.settings);
     this.#actions = new MessageActions(messagesEl, this.getCapabilities, {
       rewind: rewindCallback,
       fork: forkCallback,
@@ -268,22 +269,36 @@ export class MessageRenderer {
   // Message Rendering
   // ============================================
 
+  /** A sent prompt begins with its attachments, if any, above the text bubble. */
+  addPrompt(msg: ChatMessage, kind: 'send' | 'steer' = 'send'): void {
+    if (isHiddenPrompt(msg)) {
+      // Hidden answers start at the reply only when they open a new turn.
+      if (kind === 'send') this.follow.reveal();
+      return;
+    }
+    const prompt = this.#renderUserMessage(msg, { live: true });
+    if (prompt) this.follow.reveal(prompt);
+  }
+
+  /** Background messages can arrive between a send and its requested response. */
+  addReply(msg: ChatMessage): HTMLElement {
+    const element = this.addMessage(msg);
+    this.follow.bindReply(element);
+    return element;
+  }
+
   /**
    * Adds a new message to the chat during streaming, following it only for a reader at the bottom.
    * Returns the message element for content updates.
    */
   addMessage(msg: ChatMessage, afterMessageId?: string): HTMLElement {
-    if (msg.role === 'user' && msg.displayContent === '' && !msg.images?.length) {
-      return this.messagesEl;
-    }
-    this.#actions.retireFullSessionForks();
+    if (isHiddenPrompt(msg)) return this.messagesEl;
     const followArrival = this.follow.holdArrival();
     if (afterMessageId !== undefined) this.#revealThrough(afterMessageId);
     const previous = this.messagesEl.lastChild;
     let element: HTMLElement;
     if (msg.role === 'user') {
-      const msgEl = this.#renderUserMessage(msg, { live: true });
-      element = msgEl ?? (this.messagesEl.lastElementChild as HTMLElement | null) ?? this.messagesEl;
+      element = this.#renderUserMessage(msg, { live: true })?.end ?? this.messagesEl;
     } else {
       const { msgEl } = this.#createMessageEl(msg);
       this.#actions.appendTimestamp(msgEl, msg.completedAt);
@@ -476,7 +491,7 @@ export class MessageRenderer {
       textEl.setText(text.copy);
       this.#pass.text.set(textEl, text);
     } else {
-      void this.renderContent(textEl, text.markdown);
+      void this.renderContent(textEl, text.markdown, { widgets: true });
     }
     this.addTextCopyButton(textEl, text.copy);
   }
@@ -484,7 +499,7 @@ export class MessageRenderer {
   /** Renders held text, keeping the copy button the response layout left on it. */
   #renderText(textEl: HTMLElement, { markdown }: StoredText): void {
     const copyButton = textEl.querySelector(':scope > .claudian-text-copy-btn');
-    void this.renderContent(textEl, markdown);
+    void this.renderContent(textEl, markdown, { widgets: true });
     if (copyButton) textEl.append(copyButton);
   }
 
@@ -525,13 +540,8 @@ export class MessageRenderer {
       return;
     }
 
-    // A user message with no visible text or images has nothing to show.
-    if (msg.role === 'user' && msg.displayContent === '' && !msg.images?.length) {
-      return;
-    }
-
     if (msg.role === 'user') {
-      this.#renderUserMessage(msg, { live: false, allMessages, index });
+      if (!isHiddenPrompt(msg)) this.#renderUserMessage(msg, { live: false, allMessages, index });
       return;
     }
     const interrupted = isInterruptedResponse(msg, allMessages ?? [msg], index);
@@ -568,14 +578,16 @@ export class MessageRenderer {
   #renderUserMessage(
     msg: ChatMessage,
     context: { live: true } | { live: false; allMessages?: ChatMessage[]; index?: number },
-  ): HTMLElement | null {
+  ): { start: HTMLElement; end: HTMLElement } | null {
     const text = getUserDisplayText(msg);
-    if (msg.images && msg.images.length > 0) {
-      const imagesEl = this.#renderMessageImages(msg.images);
+    const imagesEl = msg.images?.length ? this.#renderMessageImages(msg.images) : null;
+    if (imagesEl) {
       imagesEl.dataset.userMessageId = msg.id;
       if (!text) this.#actions.appendTimestamp(imagesEl, msg.timestamp);
     }
-    if (!text && !this.#actions.branchesEnabled) return null;
+    if (!text && !this.#actions.branchesEnabled) {
+      return imagesEl ? { start: imagesEl, end: imagesEl } : null;
+    }
 
     const { msgEl, contentEl } = this.#createMessageEl(msg);
     if (msg.sessionMessage) {
@@ -587,7 +599,7 @@ export class MessageRenderer {
     }
     if (text) void this.renderContent(createResponseTextBlock(contentEl), text);
     this.#actions.decorateUserMessage(msgEl, msg, text, context.live ? undefined : context);
-    return msgEl;
+    return { start: imagesEl ?? msgEl, end: msgEl };
   }
 
   #createMessageEl(msg: ChatMessage): { msgEl: HTMLElement; contentEl: HTMLElement } {
@@ -604,20 +616,13 @@ export class MessageRenderer {
   }
 
   /** Reparents completed output without replacing live tool or Markdown elements. */
-  /** `transcript` is the whole conversation when `messages` is only the layout context around `msg`. */
-  finalizeResponse(
-    msg: ChatMessage,
-    messages: ChatMessage[],
-    collapse = true,
-    index?: number,
-    transcript: readonly ChatMessage[] = messages,
-  ): void {
+  finalizeResponse(msg: ChatMessage, messages: ChatMessage[], collapse = true, index?: number): void {
     const msgEl = this.findMessageEl(msg.id);
     const contentEl = msgEl?.querySelector<HTMLElement>('.claudian-message-content');
     if (!msgEl || !contentEl) return;
     const finalized = this.#finalizer.finalize(msgEl, contentEl, msg, messages, collapse, index);
     if (finalized === null) return;
-    this.#actions.decorateResponse(msgEl, contentEl, msg, transcript.at(-1)?.id === msg.id, finalized.answer);
+    this.#actions.decorateResponse(msgEl, contentEl, msg, finalized.answer);
   }
 
   #hasVisibleContent(msg: ChatMessage): boolean {
@@ -739,7 +744,10 @@ export class MessageRenderer {
     if (!this.#shouldRenderToolCall(toolCall, msg)) return;
     const subagentAdapter = this.#resolveSubagentAdapter(toolCall.name);
 
-    if (
+    if (!subagentAdapter && toolCall.subagent) {
+      // A provider can reconstruct a finished agent from history without a live lifecycle protocol.
+      renderAgentToolCard(contentEl, toolCall.subagent, 'stored', toolCall);
+    } else if (
       subagentAdapter?.protocol === 'managed-agent'
       && subagentAdapter.isSpawnTool(toolCall.name)
     ) {
@@ -896,10 +904,7 @@ export class MessageRenderer {
    * transcript's do, and its formulas copy as TeX. The surface's owner disposes it when the surface leaves.
    */
   createContentSurface(rootEl: HTMLElement): ContentSurface {
-    const markdown = new MarkdownContentRenderer(
-      this.app, this.#component, rootEl, () => this.plugin.settings.mediaFolder,
-      () => this.plugin.settings.pluginRenderedFenceLanguages,
-    );
+    const markdown = new MarkdownContentRenderer(this.app, this.#component, rootEl, () => this.plugin.settings);
     rootEl.addEventListener('click', this.#onEmbeddedImageClick);
     const removeFileLinks = registerFileLinkHandler(this.app, rootEl);
     const removeSessionLinks = registerSessionLinkHandler(rootEl, id => { void this.#openSession(id); }, id => {
@@ -935,8 +940,8 @@ export class MessageRenderer {
   }
 
   /** Brings a streamed element to its final render, keeping blocks that already match it. */
-  finishStreamingContent(el: HTMLElement, markdown: string): Promise<void> {
-    return this.#markdown.finishStreaming(el, markdown);
+  finishStreamingContent(el: HTMLElement, markdown: string, options?: Pick<RenderContentOptions, 'widgets'>): Promise<void> {
+    return this.#markdown.finishStreaming(el, markdown, options);
   }
 
   private findMessageEl(id: string): HTMLElement | null {

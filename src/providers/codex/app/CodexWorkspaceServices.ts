@@ -1,5 +1,7 @@
 import { Notice } from 'obsidian';
 
+import { AsyncDisposal } from '@/utils/AsyncDisposal';
+
 import type { ProviderCommandCatalog } from '../../../core/providers/commands/ProviderCommandCatalog';
 import { getProviderConfig, setProviderConfig } from '../../../core/providers/providerConfig';
 import type { ProviderHost } from '../../../core/providers/ProviderHost';
@@ -13,6 +15,7 @@ import type {
 import { CodexCommandCatalog } from '../commands/CodexCommandCatalog';
 import { decodeCodexConfig } from '../config';
 import { CodexThreadArchiveService } from '../history/CodexThreadArchiveService';
+import { markCodexReplyRead } from '../history/markCodexReplyRead';
 import { CodexAppServerRuntime } from '../runtime/CodexAppServerRuntime';
 import { CodexCLIResolver } from '../runtime/CodexCLIResolver';
 import {
@@ -97,7 +100,7 @@ export async function createCodexWorkspaceServices(
         }
       },
     });
-  let disposePromise: Promise<void> | null = null;
+  const disposal = new AsyncDisposal();
 
   const cliResolver = new CodexCLIResolver();
   return {
@@ -110,16 +113,21 @@ export async function createCodexWorkspaceServices(
     settingsTabRenderer: createCodexSettingsTabRenderer({ cliResolver, modelCatalog }),
     modelCatalog,
     sessionArchive,
+    markReplyRead: (binding, assistantMessageId) => markCodexReplyRead(runtime, binding, assistantMessageId),
     dispose() {
-      if (disposePromise) return disposePromise;
-      unregisterTransitionHook();
-      disposePromise = Promise.all([
-        modelCatalog.dispose(),
-        modelCatalogCoordinator.dispose(),
-        skillListProvider.dispose(),
-        sessionArchive.dispose(),
-      ]).finally(() => runtime.dispose()).then(() => undefined);
-      return disposePromise;
+      return disposal.run(async () => {
+        unregisterTransitionHook();
+        try {
+          await Promise.all([
+            modelCatalog.dispose(),
+            modelCatalogCoordinator.dispose(),
+            skillListProvider.dispose(),
+            sessionArchive.dispose(),
+          ]);
+        } finally {
+          await runtime.dispose();
+        }
+      });
     },
   };
 }

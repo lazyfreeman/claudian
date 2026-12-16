@@ -5,6 +5,7 @@ import { deserialize, serialize } from 'node:v8';
 
 import { firePointer } from '@test/helpers/dom/pointer';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+import { createSettingsTextEdits } from '@test/helpers/ProviderSettingsHarness';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
 
 import { createCodexModels } from '@/providers/codex/runtime/CodexModels';
@@ -56,7 +57,7 @@ async function setup() {
   );
   await catalog.refresh();
   const container = document.body.createDiv();
-  const picker = renderProviderModelsSection(container, 'codex', 'Codex', catalog);
+  const picker = renderProviderModelsSection(container, 'codex', 'Codex', catalog, createSettingsTextEdits());
   const row = (id: string) => container.querySelector<HTMLElement>(`[data-model-id="${id}"]`)!;
   const rowOrder = () => [...container.querySelectorAll('[data-model-id]')].map(el => el.getAttribute('data-model-id'));
   const press = (id: string, el: Element = row(id).querySelector('.claudian-provider-model-picker-selected-name')!) => {
@@ -113,7 +114,7 @@ it('lifts a selected model and slides the others aside, saving its slot on relea
   }
 });
 
-it('moves a selected model to either end of the list', async () => {
+it('moves a selected model to either end without labeling the first model as the default', async () => {
   const h = await setup();
   try {
     h.press('gamma');
@@ -122,6 +123,10 @@ it('moves a selected model to either end of the list', async () => {
     await waitFor(() => expect(h.visibleModels()).toEqual(['gamma', 'alpha', 'beta']));
 
     await waitFor(() => expect(h.rowOrder()).toEqual(['gamma', 'alpha', 'beta']));
+    const firstRow = within(h.row('gamma'));
+    expect(firstRow.getByRole('button', { name: /Reorder Gamma/ })).toBeDefined();
+    expect(firstRow.queryByText('Default')).toBeNull();
+
     h.press('gamma');
     h.moveTo(1000);
     h.release(1000);

@@ -5,6 +5,10 @@ import { axe } from '@test/helpers/accessibility';
 import { deferred } from '@test/helpers/async';
 import { claudeCatalogFixture } from '@test/helpers/claudeModels';
 import { DEFAULT_CLAUDIAN_SETTINGS } from '@test/helpers/defaultSettings';
+import { holdAnimationFrames, nextAnimationFrame } from '@test/helpers/dom/animationFrames';
+import { ControlledIntersectionObserver, resetIntersectionObservers, triggerIntersection } from '@test/helpers/dom/IntersectionObserver';
+import { startNodeInsertAnimations } from '@test/helpers/dom/nodeInsertion';
+import { createPopoutDocument } from '@test/helpers/dom/popoutDocument';
 import { triggerResize } from '@test/helpers/dom/ResizeObserver';
 import { approvalDecisionOptions } from '@test/helpers/features/chat/approvalDecisionOptions';
 import { createChatFeatureHost } from '@test/helpers/features/chat/ChatFeatureHostFixture';
@@ -21,7 +25,6 @@ import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceReg
 import type { ClaudianSettings, Conversation, ConversationMetadataSnapshot, ConversationMutablePatch } from '@/core/types';
 import { getChatSettingsSnapshot } from '@/features/chat/ChatSettings';
 import { SessionMessagingService } from '@/features/chat/session-messaging/SessionMessagingService';
-import { isForkPointCurrent } from '@/features/chat/sessions/SessionForkSource';
 import { getSessionSettingsSnapshot, updateSessionProviderSettings, updateSessionReasoning } from '@/features/chat/sessions/sessionSettings';
 import { activateTab, destroyTab } from '@/features/chat/tabs/TabLifecycle';
 import { createTabRuntime } from '@/features/chat/tabs/TabRuntimeFactory';
@@ -35,7 +38,7 @@ async function setup(poolOptions: RuntimePoolFixtureOptions = {}) {
   Object.assign(app.vault.adapter, { basePath: '/vault' });
   const backend = new FakeSideBackend();
   vi.spyOn(ProviderRegistry, 'createExecutionBackend').mockReturnValue(backend);
-  ProviderWorkspaceRegistry.setServices('claude', {});
+  ProviderWorkspaceRegistry.register('claude', { initialize: async () => ({}) });
   const settings: ClaudianSettings = Object.assign(structuredClone(DEFAULT_CLAUDIAN_SETTINGS), {
     model: 'claude-sonnet-4-5', permissionMode: 'normal', effortLevel: 'high', excludedTags: [],
     providerConfigs: { claude: claudeCatalogFixture(['claude-sonnet-4-5'], ['low', 'high']) },
@@ -69,6 +72,7 @@ async function setup(poolOptions: RuntimePoolFixtureOptions = {}) {
     },
     projects: createProjectsFake(),
   });
+  const workspace = await ProviderWorkspaceRegistry.ensureInitialized(plugin.providerHost, 'claude');
   const attach = async (options: { blank?: boolean; openConversation?: (id: string) => Promise<void> } = {}) => {
     const tab = await createTabRuntime({
       plugin, conversation: options.blank ? undefined : conversation, component: new Component(), containerEl: document.body.createDiv(),
@@ -79,7 +83,7 @@ async function setup(poolOptions: RuntimePoolFixtureOptions = {}) {
     activateTab(tab);
     return tab;
   };
-  return { attach, pool, plugin, backend, messaging, saves, statusChanges, mentionable, setNativeHistory: (messages: Conversation['messages']) => { nativeHistory = messages; } };
+  return { attach, pool, plugin, backend, workspace, messaging, saves, statusChanges, mentionable, setNativeHistory: (messages: Conversation['messages']) => { nativeHistory = messages; } };
 }
 
 it('reattaches a held blank draft session, with its selections, to the next presentation', async () => {
@@ -231,7 +235,8 @@ async function selectDenialDuringBaselineRead() {
   let holdRead = false;
   const reading = deferred<void>();
   const releaseRead = deferred<void>();
-  const s = await setupRevisionedSession({ readNativeHistoryRevision: async () => {
+  const ended = vi.fn();
+  const s = await setupRevisionedSession({ onTurnEnded: ended, readNativeHistoryRevision: async () => {
     if (holdRead) {
       reading.resolve();
       await releaseRead.promise;
@@ -253,7 +258,7 @@ async function selectDenialDuringBaselineRead() {
   holdRead = true;
   fireEvent.click(first);
   await reading.promise;
-  return { s, approval, denials, finishRead(changedTo?: string) {
+  return { s, approval, denials, ended, finishRead(changedTo?: string) {
     if (changedTo) revision = changedTo;
     holdRead = false;
     releaseRead.resolve();
@@ -261,7 +266,7 @@ async function selectDenialDuringBaselineRead() {
 }
 
 it('dismisses a selected denial when native history changed outside Claudian before the approval', async () => {
-  const { s, approval, denials, finishRead } = await selectDenialDuringBaselineRead();
+  const { s, approval, denials, ended, finishRead } = await selectDenialDuringBaselineRead();
   finishRead('rewound elsewhere');
   expect(await approval).toBe('dismissed');
   expect(denials).toEqual(['First command', 'Second command']);
@@ -270,15 +275,17 @@ it('dismisses a selected denial when native history changed outside Claudian bef
   fireEvent.click(await within(s.first.dom.contentEl).findByRole('button', { name: 'First command' }));
   expect(await retry).toBe('dismissed');
   expect(denials).toEqual(['First command', 'Second command']);
+  expect(ended).not.toHaveBeenCalled();
   await destroyTab(s.first);
 });
 
 it('checks write authority after reading the idle approval baseline', async () => {
-  const { s, approval, denials, finishRead } = await selectDenialDuringBaselineRead();
+  const { s, approval, denials, ended, finishRead } = await selectDenialDuringBaselineRead();
   vi.spyOn(s.h.plugin.executionPersistence, 'assertConversationExecutionAuthority').mockRejectedValue(new Error('Write authority revoked'));
   finishRead();
   await expect(approval).rejects.toThrow('Write authority revoked');
   expect(denials).toEqual(['First command', 'Second command']);
+  expect(ended).not.toHaveBeenCalled();
   await destroyTab(s.first);
 });
 
@@ -378,28 +385,6 @@ it('refuses a send through a provider session that cannot release yet and replac
   s.h.backend.latest.complete();
   await sending;
   await destroyTab(second);
-});
-
-it('keeps a full-session fork point unsettled while an automatic reply is still being written', async () => {
-  const capabilities = ProviderRegistry.getCapabilities('claude');
-  vi.spyOn(ProviderRegistry, 'getCapabilities').mockReturnValue({ ...capabilities, forkMode: 'full-session' });
-  const s = await setupRevisionedSession();
-  const isForkPoint = (messageId: string) => isForkPointCurrent(s.runtime, s.h.plugin, messageId);
-  expect(isForkPoint('cached')).toBe(true);
-  s.provider.emitBackgroundEvent({ type: 'background_turn_started' });
-  s.provider.emitBackgroundEvent({ type: 'text_delta', text: 'Background result so far.' });
-  await waitFor(() => expect(s.model.state.messages.at(-1)?.content).toBe('Background result so far.'));
-  const automatic = s.model.state.messages.at(-1)!.id;
-  // The native session keeps advancing under this reply, so neither it nor the earlier reply can be copied yet.
-  expect(isForkPoint(automatic)).toBe(false);
-  expect(isForkPoint('cached')).toBe(false);
-  // Nor can a side chat start from it.
-  const sessions = s.h.backend.sessions.length;
-  expect(await s.first.controllers.sideChatController.handleCommandSubmission('Explore the answer', [])).toBe(false);
-  expect(Notice).toHaveBeenCalledWith(t('chat.sideChat.unavailableBusy'));
-  expect(s.h.backend.sessions).toHaveLength(sessions);
-  s.provider.emitBackgroundEvent({ type: 'background_turn_completed', reason: 'completed' });
-  await waitFor(() => expect(isForkPoint(automatic)).toBe(true));
 });
 
 it('counts a provider-started background turn as its own work, so a send during its live task still reaches the session', async () => {
@@ -744,8 +729,8 @@ it('replaces the provider session on reopen when a busy session skipped its rele
 });
 
 
-it('does not absorb external main history changes when only a side chat settles', async () => {
-  const s = await setupRevisionedSession();
+async function startSideReply(ended: (id: string) => void) {
+  const s = await setupRevisionedSession({ onTurnEnded: ended });
   s.first.state.messages = [
     { id: 'user', role: 'user', content: 'Parent task', timestamp: testDate().getTime() },
     { id: 'answer', role: 'assistant', content: 'Parent answer', assistantMessageId: 'checkpoint', timestamp: testDate().getTime() },
@@ -755,9 +740,32 @@ it('does not absorb external main history changes when only a side chat settles'
   const sending = s.first.controllers.sideChatController.handleCommandSubmission('Explore the answer', []);
   await requested;
   expect(s.runtime.isWorking).toBe(true);
+  return { s, sending };
+}
+
+it('ends a main turn while a side reply is still running', async () => {
+  const ended = vi.fn();
+  const { s, sending } = await startSideReply(ended);
+  const mainRequest = s.h.backend.nextRequest(() => true);
+  const main = s.first.controllers.inputController.sendMessage({ destination: 'main', content: 'Continue' });
+  await mainRequest;
+  s.provider.complete();
+  await main;
+  const whileSideActive = ended.mock.calls.slice();
+  s.h.backend.latest.complete();
+  await sending;
+  await destroyTab(s.first);
+  expect(whileSideActive).toEqual([['conversation']]);
+  expect(ended.mock.calls).toEqual(whileSideActive);
+});
+
+it('does not absorb external main history changes when only a side chat settles', async () => {
+  const ended = vi.fn();
+  const { s, sending } = await startSideReply(ended);
   s.continueElsewhere();
   s.h.backend.latest.complete();
   await sending;
+  expect(ended).not.toHaveBeenCalled();
   await s.detach();
 
   const second = await s.h.attach();
@@ -1384,6 +1392,78 @@ it('keeps a detached queued continuation running between provider requests', asy
   expect(h.pool.isRunning('conversation')).toBe(false);
 });
 
+it('follows native read visibility into a pop-out and skips a branch preview', async () => {
+  vi.stubGlobal('IntersectionObserver', ControlledIntersectionObserver);
+  onTestFinished(() => { resetIntersectionObservers(); vi.unstubAllGlobals(); });
+  const h = await setup();
+  const markReplyRead = vi.fn(async () => undefined);
+  h.workspace.markReplyRead = markReplyRead;
+  const messages = branchHistory();
+  messages.at(-1)!.completedAt = messages.at(-1)!.timestamp;
+  h.setNativeHistory(messages);
+  const tab = await h.attach();
+  const { messagesEl } = tab.dom;
+  vi.spyOn(messagesEl, 'getClientRects').mockReturnValue(Object.assign([new DOMRect(0, 0, 100, 100)], { item: () => null }));
+  const popout = createPopoutDocument();
+  const win = popout.defaultView!;
+  Object.assign(win, { IntersectionObserver: ControlledIntersectionObserver });
+  const frames = holdAnimationFrames(win);
+  popout.body.append(messagesEl);
+  startNodeInsertAnimations(messagesEl);
+  document.dispatchEvent(new Event('visibilitychange'));
+  triggerIntersection(messagesEl, false);
+  frames.release();
+  expect(markReplyRead).not.toHaveBeenCalled();
+
+  triggerIntersection(messagesEl, true);
+  frames.release();
+  expect(markReplyRead).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'native-a2');
+  markReplyRead.mockClear();
+  await tab.controllers.conversationController.navigateBranch('u2');
+  expect(messagesEl.textContent).not.toContain('Second answer');
+  popout.dispatchEvent(new win.Event('visibilitychange'));
+  frames.release();
+  expect(markReplyRead).not.toHaveBeenCalled();
+
+  tab.controllers.conversationController.cancelBranchDraft();
+  popout.dispatchEvent(new win.Event('visibilitychange'));
+  triggerIntersection(messagesEl, true);
+  frames.release();
+  expect(markReplyRead).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'native-a2');
+  await destroyTab(tab);
+});
+
+it('reports a live completion only when visible and leaves local attention independent of native failures', async () => {
+  const h = await setup();
+  const markReplyRead = vi.fn(async () => { throw new Error('Unavailable'); });
+  h.workspace.markReplyRead = markReplyRead;
+  const tab = await h.attach();
+  const send = async (id: string, count: number) => {
+    tab.controllers.drafts.restore('main', { content: id });
+    const sending = tab.controllers.inputController.sendMessage();
+    await waitFor(() => expect(h.backend.sessions[0]?.requests).toHaveLength(count));
+    h.backend.latest.emitText('Done');
+    h.backend.latest.complete(id);
+    await sending;
+  };
+  vi.spyOn(tab.dom.messagesEl, 'getClientRects').mockReturnValue(Object.assign([new DOMRect(0, 0, 100, 100)], { item: () => null }));
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await send('first', 1);
+  await nextAnimationFrame();
+  expect(markReplyRead).not.toHaveBeenCalled();
+  expect(tab.state.attention?.kind).toBe('review');
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await nextAnimationFrame();
+  expect(markReplyRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 'native' }), 'first');
+  expect(tab.state.attention).toBeNull();
+  await send('second', 2);
+  await nextAnimationFrame();
+  expect(markReplyRead).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'native' }), 'second');
+  expect(tab.state.attention).toBeNull();
+  await destroyTab(tab);
+});
+
 it.each([false, true])('keeps completed detached work unread until its transcript is visibly attached (reference: %s)', async hasReference => {
   const h = (await setup());
   const first = await h.attach();
@@ -1949,7 +2029,7 @@ it('returns unsent queued input when a completed response cannot be saved', asyn
   await expect(sending).rejects.toBe(saveError);
 
   expect(tab.controllers.drafts.capture('main').content).toBe(`Queued follow-up\n\n${newerDraft}`);
-  expect(tab.state.queuedMessage).toBeNull();
+  expect(tab.controllers.inputController.queue.message).toBeNull();
   expect(h.backend.latest.requests).toHaveLength(1);
   expect(tab.state.hasPendingConversationSave).toBe(true);
   expect(h.pool.isRunning('conversation')).toBe(false);

@@ -496,7 +496,7 @@ it('records requested and background segments around notifications with no prese
     await response.handleEvent({ type: 'text_delta', text: 'After.', scope: { ...requestedScope, sequence: 2 } });
     await background.handle('binding', { type: 'text_delta', text: 'Background after.', scope: { ...backgroundScope, sequence: 2 } }, () => true);
     await background.handle('binding', { type: 'background_turn_completed', reason: 'completed', scope: { ...backgroundScope, sequence: 3 } }, () => true);
-    await response.finish(response.active!, { interrupted: false, failed: false });
+    await response.finish(response.active!, 'completed');
     expect(state.messages.map(message => message.contentBlocks)).toEqual([
       [{ type: 'text', content: 'Before.' }],
       [{ type: 'text', content: 'Background before.' }],
@@ -654,8 +654,8 @@ it('offers an Antigravity fork only on the segment that ends a steered automatic
     await session.text('Before the steer.');
     background.userMessage('binding', { type: 'user_message_started', content: 'Make it shorter', scope: session.next() });
     await session.text('Shorter.');
-    await background.handle('binding', { type: 'background_turn_completed', reason: 'completed', scope: session.next() }, () => true);
-    // Each segment finalizes with only its own layout context; the transcript decides which reply is latest.
+    // agy reports the fork point of the reply it streamed on its own: its latest model call's step.
+    await background.handle('binding', { type: 'background_turn_completed', reason: 'completed', nativeAssistantId: 'step-9', scope: session.next() }, () => true);
     const forkTargets = within(messagesEl).getAllByRole('button', { name: 'Fork conversation' })
       .map(button => button.closest('.claudian-message')?.textContent);
     expect(forkTargets).toHaveLength(1);
@@ -718,7 +718,7 @@ it('renders expanded live thinking of an automatic turn begun in a hidden tab on
 it('leaves a reader at the end in place while live automatic output grows with auto-scroll off', async () => {
   const session = (await createBackgroundSession());
   const { messagesEl, plugin, renderer, state, background } = session;
-  plugin.settings.enableAutoScroll = false;
+  plugin.settings.autoScrollMode = 'off';
   const geometry = useTranscriptGeometry(messagesEl, { rowHeight: row => 100 + (row.textContent?.length ?? 0) });
   try {
     for (let index = 0; index < 6; index++) {
@@ -828,7 +828,7 @@ it('keeps the indicator of an automatic turn stopped before output after an inte
     requested.start();
     await requested.handleEvent({ type: 'text_delta', text: 'Requested partial.',
       scope: { kind: 'requested', sessionInstanceId: 'native', executionId: 'execution', turnId: 'requested', sequence: 1 } });
-    await requested.finish(requested.active!, { interrupted: true, failed: false });
+    await requested.finish(requested.active!, 'interrupted');
     background.reserve('binding', 'automatic');
     await session.stop();
     await Promise.resolve();
@@ -1128,14 +1128,14 @@ it.each([true, false])('folds a stopped automatic turn across compaction once, l
 
 // Issue #2189: an arrival keeps a scrolled-up reader's place, and still comes into view at the bottom.
 it.each([
-  { reader: 'far up', autoScroll: true },
-  { reader: 'far up', autoScroll: false },
-  { reader: 'at the bottom', autoScroll: true },
-  { reader: 'at the bottom', autoScroll: false },
-])('follows a notification and background turn only for a reader $reader (auto-scroll $autoScroll)', async ({ reader, autoScroll }) => {
+  { reader: 'far up', autoScroll: 'prompt' },
+  { reader: 'far up', autoScroll: 'off' },
+  { reader: 'at the bottom', autoScroll: 'prompt' },
+  { reader: 'at the bottom', autoScroll: 'off' },
+] as const)('follows a notification and background turn only for a reader $reader (auto-scroll $autoScroll)', async ({ reader, autoScroll }) => {
   const session = (await createBackgroundSession());
   const { messagesEl, plugin, renderer, state, background } = session;
-  plugin.settings.enableAutoScroll = autoScroll;
+  plugin.settings.autoScrollMode = autoScroll;
   const geometry = useTranscriptGeometry(messagesEl);
   try {
     for (let index = 0; index < 6; index++) {
@@ -1165,10 +1165,10 @@ it.each([
 });
 
 // A reader who scrolls up while a settled turn is still rendering keeps that place when it finishes.
-it.each([true, false])('keeps the place of a reader who scrolls up during background rendering (auto-scroll %s)', async autoScroll => {
+it.each(['prompt', 'off', 'always'] as const)('keeps the place of a reader who scrolls up during background rendering (auto-scroll %s)', async autoScroll => {
   const session = (await createBackgroundSession());
   const { messagesEl, plugin, renderer, state, background } = session;
-  plugin.settings.enableAutoScroll = autoScroll;
+  plugin.settings.autoScrollMode = autoScroll;
   const geometry = useTranscriptGeometry(messagesEl);
   const rendering = deferred<void>();
   const renderStarted = deferred<void>();

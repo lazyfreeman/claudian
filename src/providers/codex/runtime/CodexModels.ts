@@ -1,7 +1,6 @@
 import { createConfigCatalogStore, ProviderModelCatalogController } from '../../../core/providers/models/ProviderModelCatalog';
 import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import { decodeCodexConfig, getVisibleCodexModelIds, updateCodexConfig } from '../config';
-import { isCodexModelAvailable } from '../models';
 import type { CodexModelCatalogCoordinator } from './CodexModelCatalogCoordinator';
 
 export function createCodexModels(
@@ -18,8 +17,6 @@ export function createCodexModels(
           enabled: current.enabled,
           models: current.discoveredModels.map(model => ({
             id: model.model, name: model.displayName, description: model.description,
-            isAvailable: isCodexModelAvailable(model, current.enableUltraEffort),
-            unavailableMessage: 'Requires Ultra effort to be enabled',
           })),
           selectedIds: getVisibleCodexModelIds(current.visibleModels, current.discoveredModels),
           aliases: current.modelAliases,
@@ -27,7 +24,7 @@ export function createCodexModels(
       },
     }),
     discover: async signal => {
-      const result = await native.refresh(undefined, signal);
+      const result = await native.refresh(signal);
       return { changed: result.refreshed, diagnostics: result.diagnostics };
     },
   });

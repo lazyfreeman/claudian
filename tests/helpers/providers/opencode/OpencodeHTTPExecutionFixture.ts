@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
+import { deferred } from '@test/helpers/async';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { writeOpencodeNativePeer } from '@test/helpers/providers/opencode/OpencodeNativePeer';
 
@@ -13,9 +14,6 @@ import { OpencodeExecutionBackend } from '@/providers/opencode/execution/Opencod
 import { OpencodeHTTPClient } from '@/providers/opencode/http/OpencodeHTTPClient';
 import { OpencodeServerService } from '@/providers/opencode/http/OpencodeServerService';
 import { isRecord } from '@/utils/plainData';
-
-// Real CLI probing, server startup and cleanup can exceed the default test timeout on Windows runners.
-vi.setConfig({ testTimeout: 45_000 });
 
 // A cold first turn includes the version probe and the HTTP server's 10-second readiness budget.
 const NATIVE_STARTUP_TIMEOUT_MS = 40_000;
@@ -56,24 +54,37 @@ function releaseSteeringEventsOnAdmission(): void {
   });
 }
 
-/** Resolves with the id of the next prompt OpenCode admits, once its admission response arrives. */
-function nextPromptAdmission(): Promise<unknown> {
+/** Observe the actual admission response without delaying the kernel's continuation. */
+function observeNextAdmission(kind: 'prompt' | 'compact', admitted: (id: unknown, client: OpencodeHTTPClient) => void) {
   const nativeRequest = OpencodeHTTPClient.prototype.request;
-  let admitted!: (id: unknown) => void;
-  const admission = new Promise<unknown>(resolve => { admitted = resolve; });
   const observer = vi.spyOn(OpencodeHTTPClient.prototype, 'request').mockImplementation(function<T>(
     this: OpencodeHTTPClient, route: string, options: Parameters<OpencodeHTTPClient['request']>[1],
   ): Promise<T> {
     const response = nativeRequest.bind(this)<T>(route, options);
     const body = options?.body;
-    if (route.endsWith('/prompt') && isRecord(body)) {
+    if (route.endsWith(`/${kind}`) && isRecord(body)) {
       observer.mockRestore();
-      void response.then(() => admitted(body.id), () => undefined);
+      void response.then(() => admitted(body.id, this), () => undefined);
     }
     return response;
   });
   onTestFinished(() => observer.mockRestore());
-  return admission;
+}
+
+function nextAdmission(kind: 'prompt' | 'compact'): Promise<unknown> {
+  const admission = deferred<unknown>();
+  observeNextAdmission(kind, admission.resolve);
+  return admission.promise;
+}
+
+/** The peer holds background scenarios until the test has observed the parent finish. */
+function holdBackgroundEvents() {
+  const prompt = deferred<{ id: unknown; client: OpencodeHTTPClient }>();
+  observeNextAdmission('prompt', (id, client) => prompt.resolve({ id, client }));
+  return async () => {
+    const { id, client } = await prompt.promise;
+    await client.request('/fixture/release-prompt-events', { method: 'POST', body: { id } });
+  };
 }
 
 async function createFixture(resume = false, approval?: (signal: AbortSignal) => Promise<void>, environmentVariables = '', resolveAnswers?: (questions: unknown) => AskUserAnswers) {
@@ -109,4 +120,4 @@ function request(text = '/review changes'): ProviderExecutionRequest {
 
 const writingSkill = { skills: [{ id: 'writing', mention: { start: 0, end: 8, text: '/writing' } }] };
 
-export { createFixture, NATIVE_STARTUP_TIMEOUT_MS, nextPromptAdmission, releaseSteeringEventsOnAdmission, request, writingSkill };
+export { createFixture, holdBackgroundEvents, NATIVE_STARTUP_TIMEOUT_MS, nextAdmission, releaseSteeringEventsOnAdmission, request, writingSkill };

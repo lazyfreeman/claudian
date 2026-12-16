@@ -20,6 +20,8 @@ export interface ProviderCommandDiscoveryController<T>
 }
 
 export interface ProviderCommandDiscoveryStoreOptions {
+  /** Synchronous identity of the context whose commands the consumer can display. */
+  getContextKey?: () => string;
   watchChanges?(signal: AbortSignal, onChange: () => void): Promise<void>;
   /** Evicts upstream discovery state before retry observers can start a new load. */
   onBeforeRetry?: () => void;
@@ -43,13 +45,22 @@ function cloneResult<T>(
   };
 }
 
+type Discovery<T> =
+  | { phase: 'idle' }
+  | { phase: 'settled'; key: string | undefined; result: ProviderCommandDiscoveryResult<T> }
+  | {
+      phase: 'loading';
+      key: string | undefined;
+      controller: AbortController;
+      promise: Promise<ProviderCommandDiscoveryResult<T>>;
+      // A watch refresh keeps the current menu available.
+      snapshot: ProviderCommandDiscoverySnapshot<T>;
+    };
+
 export class ProviderCommandDiscoveryStore<T>
 implements ProviderCommandDiscoveryController<T> {
-  private snapshot: ProviderCommandDiscoverySnapshot<T> = { status: 'idle' };
-  private inFlight: Promise<ProviderCommandDiscoveryResult<T>> | null = null;
-  private loadAbortController: AbortController | null = null;
+  private discovery: Discovery<T> = { phase: 'idle' };
   private watchLease: { readonly signal: AbortSignal; stop(): void } | null = null;
-  private generation = 0;
   private readonly listeners = new Set<() => void>();
   private readonly onBeforeRetry: (() => void) | undefined;
   private readonly resolveTimeoutMs: (() => number | null | undefined) | undefined;
@@ -67,59 +78,47 @@ implements ProviderCommandDiscoveryController<T> {
   }
 
   getSnapshot(): ProviderCommandDiscoverySnapshot<T> {
-    if (this.snapshot.status !== 'ready') {
-      return this.snapshot;
-    }
-
-    return {
-      status: 'ready',
-      items: [...this.snapshot.items] as [T, ...T[]],
-    };
+    const state = this.discovery;
+    if (state.phase === 'idle' || state.key !== this.options.getContextKey?.()) return { status: 'idle' };
+    const snapshot = state.phase === 'settled' ? state.result : state.snapshot;
+    return snapshot.status === 'ready' ? cloneResult(snapshot) : snapshot;
   }
 
   load(): Promise<ProviderCommandDiscoveryResult<T>> {
     return this.#load();
   }
 
-  #load(preserveSnapshot = false): Promise<ProviderCommandDiscoveryResult<T>> {
-    if (this.inFlight) {
-      return this.inFlight;
+  #load(retained?: ProviderCommandDiscoverySnapshot<T>): Promise<ProviderCommandDiscoveryResult<T>> {
+    const key = this.options.getContextKey?.();
+    const previous = this.discovery;
+    if (previous.phase !== 'idle' && previous.key === key) {
+      if (previous.phase === 'loading') return previous.promise;
+      if (!retained) return Promise.resolve(cloneResult(previous.result));
     }
-    if (!preserveSnapshot && this.snapshot.status !== 'idle' && this.snapshot.status !== 'loading') {
-      return Promise.resolve(cloneResult(this.snapshot));
-    }
+    if (previous.phase === 'loading') previous.controller.abort();
 
-    const generation = this.generation;
-    const abortController = new AbortController();
-    this.loadAbortController = abortController;
-    const load = this.#loadWithTimeout(abortController)
+    const controller = new AbortController();
+    const promise = this.#loadWithTimeout(controller)
       .catch((): ProviderCommandDiscoveryResult<T> => ({
         status: 'error',
         message: 'Could not load provider commands',
         retryable: true,
       }))
-      .then((result) => {
-        if (this.generation === generation) {
-          this.snapshot = cloneResult(result);
+      .then((result): ProviderCommandDiscoveryResult<T> => {
+        const current = this.options.getContextKey?.() === key;
+        if (this.discovery.phase === 'loading' && this.discovery.controller === controller) {
+          this.discovery = current ? { phase: 'settled', key, result: cloneResult(result) } : { phase: 'idle' };
           this.notify();
         }
-        return cloneResult(result);
-      })
-      .finally(() => {
-        if (this.inFlight === load) {
-          this.inFlight = null;
-        }
-        if (this.loadAbortController === abortController) {
-          this.loadAbortController = null;
-        }
+        return current || result.status === 'error' ? cloneResult(result) : { status: 'empty' };
       });
 
-    this.inFlight = load;
-    if (!preserveSnapshot) {
-      this.snapshot = { status: 'loading' };
-      this.notify();
-    }
-    return load;
+    this.discovery = {
+      phase: 'loading', key, controller, promise,
+      snapshot: retained ?? { status: 'loading' },
+    };
+    if (!retained) this.notify();
+    return promise;
   }
 
   retry(): Promise<ProviderCommandDiscoveryResult<T>> {
@@ -147,14 +146,16 @@ implements ProviderCommandDiscoveryController<T> {
       if (ownedSignal.aborted) return;
       const refresh = (): void => {
         if (ownedSignal.aborted) return;
+        const snapshot = this.getSnapshot();
         this.onBeforeRetry?.();
-        // Keep the current menu available while its replacement is read.
-        this.#invalidate(false);
-        void this.#load(true);
+        void this.#load(snapshot.status === 'idle' ? undefined : snapshot);
       };
       // A coalescing provider must finish its current read before an invalidation starts a fresh one.
-      if (this.inFlight) void this.inFlight.then(() => { if (!this.inFlight) refresh(); });
-      else refresh();
+      if (this.discovery.phase === 'loading') {
+        void this.discovery.promise.then(() => { if (this.discovery.phase !== 'loading') refresh(); });
+      } else {
+        refresh();
+      }
     }).catch(() => undefined);
     // A provider transition can end this operation while the menu still requests observation.
     // Keep its caller lease so explicit context invalidation can renew it until the menu closes.
@@ -169,18 +170,10 @@ implements ProviderCommandDiscoveryController<T> {
   invalidate(): void {
     const signal = this.watchLease?.signal;
     if (signal) this.watch(signal);
-    this.#invalidate(true);
-  }
-
-  #invalidate(clearSnapshot: boolean): void {
-    this.generation++;
-    this.loadAbortController?.abort();
-    this.loadAbortController = null;
-    this.inFlight = null;
-    if (clearSnapshot) {
-      this.snapshot = { status: 'idle' };
-      this.notify();
-    }
+    const previous = this.discovery;
+    this.discovery = { phase: 'idle' };
+    if (previous.phase === 'loading') previous.controller.abort();
+    this.notify();
   }
 
   subscribe(listener: () => void): () => void {

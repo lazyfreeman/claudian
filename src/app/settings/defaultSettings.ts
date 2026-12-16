@@ -51,9 +51,10 @@ export const DEFAULT_CLAUDIAN_SETTINGS: ClaudianSettings = {
   savedProviderServiceTier: {},
   savedProviderPermissionMode: {},
 
-  enableAutoScroll: true,
+  autoScrollMode: 'prompt',
   enableFlavorTexts: true,
   deferMathRenderingDuringStreaming: true,
+  enableWidgets: true,
   pluginRenderedFenceLanguages: [],
   expandFileEditsByDefault: false,
   chatViewPlacement: 'right-sidebar',

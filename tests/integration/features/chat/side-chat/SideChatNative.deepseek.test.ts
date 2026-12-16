@@ -1,5 +1,6 @@
 import '@/providers';
 
+import { ASYNC_WAIT_TIMEOUT_MS } from '@test/helpers/async';
 import { nativeDefaults } from '@test/helpers/deepseek/NativeDefaults';
 import { nativeAddress, NativePeer, nativeRequest, nativeSessionId, rootFollow } from '@test/helpers/deepseek/NativePeer';
 import { createForkTestEnvironment } from '@test/helpers/features/chat/ProviderForkTestHarness';
@@ -44,7 +45,7 @@ it('runs the side child on an ephemeral native fork of the checkpoint that ends 
       cursors.set('side', atSeq); contexts.set('side', [...contexts.get(sessionId)!]); announce('side');
       return { sessionId: 'side' };
     }
-    if (method === 'session/modelCatalog') return { groups: [{ id: 'native', models: [{ id: 'model' }] }] };
+    if (method === 'models/catalog') return { groups: [{ id: 'native', models: [{ id: 'model' }] }] };
     if (method === 'session/selectModel') return { selected: { provider: 'native', model: 'model' } };
     if (method === 'session/projections') {
       const sessionId = nativeSessionId(args);
@@ -114,6 +115,6 @@ it('runs the side child on an ephemeral native fork of the checkpoint that ends 
 });
 
 async function until(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + ASYNC_WAIT_TIMEOUT_MS;
   while (!predicate()) { if (Date.now() > deadline) throw new Error('Side chat fixture timed out.'); await new Promise(resolve => setTimeout(resolve, 5)); }
 }

@@ -11,7 +11,7 @@ import {
   type ScheduledAnimationFrame,
 } from '@/features/chat/utils/animationFrame';
 
-export { setControlAvailability } from '@/features/chat/session-manager/SessionSurfaceShared';
+export { setControlAvailability } from '@/features/chat/session-manager/sessionControls';
 
 export interface SessionManagerSurfaceDeps {
   plugin: ChatFeatureHost;
@@ -45,12 +45,10 @@ export class SessionManagerSurface {
   private isArchiveView = false;
   private hasRenderedList = false;
   /**
-   * The element whose window paces refreshes, so a popped-out view refreshes on its own frames; null before
-   * mounting and after disposal, when there is nothing to refresh.
+   * The element whose window paces refreshes, so a popped-out view refreshes on its own frames (a menu lent to
+   * zen uses the window holding it); null before mounting and after disposal, when there is nothing to refresh.
    */
-  private mountedEl: HTMLElement | null = null;
-  /** The frame that brings the showing presentation up to date; one serves every change before it. */
-  private refreshFrame: ScheduledAnimationFrame | null = null;
+  private mounted: { el: HTMLElement; refreshFrame?: ScheduledAnimationFrame } | null = null;
 
   constructor(private readonly deps: SessionManagerSurfaceDeps) {
     this.browser = new SessionBrowser({
@@ -70,12 +68,15 @@ export class SessionManagerSurface {
       plugin: deps.plugin,
       navigation: deps.navigation,
       shared,
+      isWide: () => deps.isWide(),
     });
     this.sidebar = new SessionSidebar({
       plugin: deps.plugin,
       navigation: deps.navigation,
       shared,
-      isWide: () => deps.isWide(),
+      // While zen borrows the menu, the wide sidebar sits collapsed behind it. It stays unrendered, so the menu
+      // keeps the shared list state, such as multi-selection, and catches up on return.
+      isShown: () => deps.isWide() && !this.dropdown.isLent,
       canCreateTab: () => deps.canCreateTab(),
       requestNew: () => deps.requestNew(),
       notifyOtherViews: () => deps.notifyOtherViews(),
@@ -89,13 +90,13 @@ export class SessionManagerSurface {
 
   /** Builds the dual-pane sidebar surface inside `sidebarEl`. */
   mountSidebar(sidebarEl: HTMLElement): void {
-    this.mountedEl ??= sidebarEl;
+    this.mounted ??= { el: sidebarEl };
     this.sidebar.mount(sidebarEl);
   }
 
   /** Builds the single-pane history button and its drop-up menu inside `parentEl`. */
   mountHistoryControl(parentEl: HTMLElement): void {
-    this.mountedEl ??= parentEl;
+    this.mounted ??= { el: parentEl };
     this.dropdown.mount(parentEl);
   }
 
@@ -114,13 +115,33 @@ export class SessionManagerSurface {
     this.scheduleRefresh();
   }
 
-  /** Hides the dropdown when a document click lands outside it, keeping its rendered list. */
-  dismissDropdownFor(event: Event): void {
-    this.dropdown.dismissFor(event);
+  /** The history button and its menu, wherever they are shown. */
+  get historyControlEl(): HTMLElement | null {
+    return this.dropdown.controlEl;
   }
 
-  /** The wide layout replaces the dropdown with the sidebar. */
-  enterWide(): void {
+  /**
+   * Lends the history button and its menu to `hostEl` until the returned release returns them. A rename or
+   * multi-selection in progress ends first, since the list may move to another window.
+   */
+  lendHistoryControl(hostEl: HTMLElement): () => void {
+    this.browser.cancelInlineRename();
+    this.browser.clearSelection();
+    const release = this.dropdown.lend(hostEl);
+    // The menu takes over the shared list state, so the sidebar renders afresh on return.
+    this.sidebar.markDirty();
+    this.rescheduleRefresh();
+    return () => {
+      if (!release()) return;
+      this.browser.cancelInlineRename();
+      this.browser.clearSelection();
+      this.rescheduleRefresh();
+      this.sidebar.render();
+    };
+  }
+
+  /** Close the menu when a layout change or prompt hides its button. */
+  closeHistoryMenu(): void {
     this.dropdown.close();
   }
 
@@ -145,9 +166,8 @@ export class SessionManagerSurface {
   }
 
   dispose(): void {
-    if (this.refreshFrame) cancelScheduledAnimationFrame(this.refreshFrame);
-    this.refreshFrame = null;
-    this.mountedEl = null;
+    if (this.mounted?.refreshFrame) cancelScheduledAnimationFrame(this.mounted.refreshFrame);
+    this.mounted = null;
     this.browser.dispose();
     this.sidebar.dispose();
     this.dropdown.dispose();
@@ -161,25 +181,35 @@ export class SessionManagerSurface {
     this.isArchiveView = isArchiveView;
     this.dropdown.markDirty();
     this.sidebar.markDirty();
-    if (this.deps.isWide()) {
-      this.sidebar.render();
-    } else {
-      this.dropdown.renderIfVisible();
-    }
+    if (this.deps.isWide()) this.sidebar.render();
+    // Zen can show the menu in either layout.
+    this.dropdown.renderIfVisible();
+  }
+
+  /** A refresh pending in the window the control left may never run there; it moves with the control. */
+  private rescheduleRefresh(): void {
+    const mounted = this.mounted;
+    if (!mounted?.refreshFrame) return;
+    cancelScheduledAnimationFrame(mounted.refreshFrame);
+    delete mounted.refreshFrame;
+    this.scheduleRefresh();
   }
 
   private scheduleRefresh(): void {
-    const mountedEl = this.mountedEl;
-    if (!mountedEl || this.refreshFrame) return;
+    const mounted = this.mounted;
+    if (!mounted || mounted.refreshFrame) return;
     let refreshed = false;
+    // While lent, only the menu shows, in whichever window holds it.
+    const ownerWindow = (this.dropdown.isLent ? this.dropdown.ownerWindow : null)
+      ?? mounted.el.ownerDocument.defaultView;
     const frame = scheduleAnimationFrame(() => {
       refreshed = true;
-      this.refreshFrame = null;
+      delete mounted.refreshFrame;
       this.dropdown.refresh();
       this.sidebar.refresh();
-    }, mountedEl.ownerDocument.defaultView);
+    }, ownerWindow);
     // Without a window the refresh has already run.
-    if (!refreshed) this.refreshFrame = frame;
+    if (!refreshed) mounted.refreshFrame = frame;
   }
 
   /** Re-renders the showing presentation now, for a change the user made in its list. */

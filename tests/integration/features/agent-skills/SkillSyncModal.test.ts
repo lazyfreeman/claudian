@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { axe } from '@test/helpers/accessibility';
+import { deferred } from '@test/helpers/async';
 import { DesktopVault } from '@test/helpers/core/DesktopVault';
 import { clearWriteFaults, failWritesUnder } from '@test/helpers/core/fsWriteFaults';
 import { fireEvent, screen, waitFor, within } from '@testing-library/dom';
@@ -49,6 +50,22 @@ describe('SkillSyncModal', () => {
     await vault.write(`${CLAUDE_SKILLS_ROOT}/review/SKILL.md`, skill('review', 'Claude'));
     await vault.write(`${CLAUDE_COMMANDS_ROOT}/deploy.md`, '---\ndescription: Deploy\n---\nDeploy $ARGUMENTS\n');
   }
+
+  it('leaves a closed dialog empty when the plan finishes loading', async () => {
+    const plan = await sync.plan();
+    const pending = deferred<typeof plan>();
+    vi.spyOn(sync, 'plan').mockReturnValueOnce(pending.promise);
+    const modal = new SkillSyncModal(vault.app, sync, onFinished);
+    modal.open();
+    expect(screen.getByText(t('settings.skills.sync.loading'))).toBeTruthy();
+
+    modal.close();
+    pending.resolve(plan);
+    await pending.promise;
+
+    expect(modal.contentEl.childElementCount).toBe(0);
+    expect(onFinished).not.toHaveBeenCalled();
+  });
 
   it('describes creating a link when .claude/skills does not exist', async () => {
     const dialog = await open();
@@ -110,6 +127,24 @@ describe('SkillSyncModal', () => {
 
     expect(within(card).getByText(t('settings.skills.sync.ready'))).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: t('settings.skills.sync.continue') }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('asks before moving a skill whose relative link could point elsewhere', async () => {
+    const source = `${CLAUDE_SKILLS_ROOT}/demo`;
+    await vault.write(`${source}/SKILL.md`, skill('demo'));
+    await vault.symlink(`${source}/reference`, '../../templates');
+    const dialog = await open();
+    const next = within(dialog).getByRole<HTMLButtonElement>('button', { name: t('settings.skills.sync.continue') });
+    expect(next.disabled).toBe(true);
+    const card = within(dialog).getByRole('group', { name: 'demo' });
+    expect(card.textContent).toContain('reference');
+    const approve = within(card).getByRole('checkbox', { name: 'Move with these links' });
+    expect((await axe(dialog)).violations).toEqual([]);
+    fireEvent.click(approve);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    fireEvent.click(within(dialog).getByRole('button', { name: t('settings.skills.sync.confirm') }));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledWith(expect.objectContaining({ moved: [source] })));
   });
 
   it('offers no Fix for a command without instructions', async () => {
@@ -205,6 +240,26 @@ describe('SkillSyncModal', () => {
     });
 
     expect(next.disabled).toBe(false);
+  });
+
+  it('reviews a replacement first encountered while editing a name', async () => {
+    await seedConflict();
+    const target = `${AGENT_SKILLS_ROOT}/other/SKILL.md`;
+    await vault.write(target, skill('other'));
+    const dialog = await open();
+    const card = within(dialog).getByRole('group', { name: 'review' });
+    fireEvent.input(within(card).getByRole('textbox', { name: t('settings.skills.sync.nameField') }), {
+      target: { value: 'other' },
+    });
+    fireEvent.click(within(card).getByRole('radio', { name: t('settings.skills.sync.options.replace') }));
+    const next = within(dialog).getByRole<HTMLButtonElement>('button', { name: t('settings.skills.sync.continue') });
+    await waitFor(() => expect(next.disabled).toBe(false));
+    fireEvent.click(next);
+    await vault.write(target, skill('other', 'Changed during confirmation'));
+    fireEvent.click(within(dialog).getByRole('button', { name: t('settings.skills.sync.confirm') }));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledWith(expect.objectContaining({ linked: false })));
+    expect(await vault.read(target)).toContain('Changed during confirmation');
+    expect(await vault.exists(`${CLAUDE_SKILLS_ROOT}/review/SKILL.md`)).toBe(true);
   });
 
   it('confirms before linking and leaves the vault untouched when cancelled', async () => {

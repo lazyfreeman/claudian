@@ -1,4 +1,5 @@
 const { readFileSync, readdirSync } = require('node:fs');
+const { transformSync } = require('esbuild');
 const path = require('node:path');
 const {
   brotliCompressSync,
@@ -8,6 +9,39 @@ const {
 const localeFilter = /[\\/]src[\\/]i18n[\\/]locales[\\/][^\\/]+\.json$/;
 const localeCatalogSpecifier = 'claudian:compressed-locale-catalog';
 const localeCatalogNamespace = 'compressed-locale-catalog';
+const widgetLibrariesNamespace = 'widget-libraries';
+
+/** Library sources a widget can request, as each frame receives them. */
+const widgetLibraryFiles = {
+  chartjs: ['chart.js', 'dist', 'chart.umd.min.js'],
+};
+
+function widgetLibraryPath(root, name) {
+  return path.join(root, 'node_modules', ...widgetLibraryFiles[name]);
+}
+
+function widgetScriptPath(root, name) {
+  return path.join(root, 'src/features/chat/rendering/widgets', name + '.ts');
+}
+
+function widgetScript(root, name, globalName) {
+  return transformSync(readFileSync(widgetScriptPath(root, name), 'utf8'), {
+    loader: 'ts', format: 'iife', target: 'es2022', minify: true, globalName,
+  }).code;
+}
+
+/** Widget library sources without their source map comments, which point at files a frame cannot load. */
+function readWidgetLibraries(root = process.cwd()) {
+  const libraries = Object.fromEntries(Object.keys(widgetLibraryFiles).map(name => [
+    name,
+    readFileSync(widgetLibraryPath(root, name), 'utf8').replace(/\n?\/\/# sourceMappingURL=\S+\s*$/, '\n'),
+  ]));
+  // The helper runs only in frames that requested Chart.js and shares its lazy, compressed payload.
+  libraries.chartjs += '\n;' + widgetScript(root, 'widgetChart');
+  // Internal bootstrap for every widget, never available as a user-declared library.
+  libraries.components = widgetScript(root, 'widgetComponents', 'components');
+  return libraries;
+}
 
 function compress(contents, mode) {
   return brotliCompressSync(contents, {
@@ -54,6 +88,40 @@ function createCompressedStaticAssetsPlugin({ root = process.cwd() } = {}) {
         };
       });
 
+      // Widget libraries stay compressed inside main.js until the first widget that declares one.
+      build.onResolve({ filter: /^claudian:widget-libraries$/ }, () => ({
+        namespace: widgetLibrariesNamespace,
+        path: 'all',
+      }));
+
+      build.onLoad({ filter: /.*/, namespace: widgetLibrariesNamespace }, () => {
+        const libraries = Object.fromEntries(Object.entries(readWidgetLibraries(root)).map(([name, source]) => [
+          name,
+          compress(Buffer.from(source), zlibConstants.BROTLI_MODE_TEXT),
+        ]));
+        return {
+          contents: [
+            'import { brotliDecompressSync } from "node:zlib";',
+            `const compressedLibraries = ${JSON.stringify(libraries)};`,
+            'const loaded = new Map();',
+            `export const widgetLibraryNames = Object.freeze(${JSON.stringify(Object.keys(widgetLibraryFiles))});`,
+            'export function loadWidgetLibrary(name) {',
+            '  if (!loaded.has(name)) {',
+            '    const compressed = compressedLibraries[name];',
+            '    if (!compressed) throw new Error(`Unknown widget library: ${name}`);',
+            '    loaded.set(name, brotliDecompressSync(Buffer.from(compressed, "base64")).toString("utf8"));',
+            '  }',
+            '  return loaded.get(name);',
+            '}',
+          ].join('\n'),
+          loader: 'js',
+          watchFiles: [
+            widgetScriptPath(root, 'widgetChart'), widgetScriptPath(root, 'widgetComponents'),
+            ...Object.keys(widgetLibraryFiles).map(name => widgetLibraryPath(root, name)),
+          ],
+        };
+      });
+
       build.onLoad({ filter: localeFilter }, (args) => {
         const dictionary = JSON.parse(readFileSync(args.path, 'utf8'));
         const exportNames = Object.keys(dictionary);
@@ -76,4 +144,4 @@ function createCompressedStaticAssetsPlugin({ root = process.cwd() } = {}) {
   };
 }
 
-module.exports = { createCompressedStaticAssetsPlugin };
+module.exports = { createCompressedStaticAssetsPlugin, readWidgetLibraries, widgetLibraryNames: Object.keys(widgetLibraryFiles) };

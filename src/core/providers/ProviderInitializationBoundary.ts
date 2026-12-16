@@ -5,37 +5,21 @@
  * initialization promise so concurrent callers cannot repeat work.
  */
 
-import type { ProviderExecutionTransitionScope } from '../execution';
 import type { ProviderHost } from './ProviderHost';
 import type {
   ProviderId,
-  ProviderWorkspaceInitContext,
   ProviderWorkspaceRegistration,
   ProviderWorkspaceServices,
 } from './types';
 
-interface ProviderInitializationAttempt {
-  promise: Promise<void>;
-}
+type WorkspaceState =
+  | { phase: 'initializing'; promise: Promise<ProviderWorkspaceServices> }
+  | { phase: 'ready'; services: ProviderWorkspaceServices };
 
 export class ProviderInitializationBoundary {
   private registrations: Partial<Record<ProviderId, ProviderWorkspaceRegistration>> = {};
-  private services: Partial<Record<ProviderId, ProviderWorkspaceServices>> = {};
-  private initAttempts: Partial<Record<ProviderId, ProviderInitializationAttempt>> = {};
-  private generation = 0;
+  private workspaces = new Map<ProviderId, WorkspaceState>();
   private owner: ProviderHost | null = null;
-
-  setServices(
-    providerId: ProviderId,
-    services: ProviderWorkspaceServices | undefined,
-  ): void {
-    if (services) {
-      this.services[providerId] = services;
-    } else {
-      delete this.services[providerId];
-      delete this.initAttempts[providerId];
-    }
-  }
 
   register(
     providerId: ProviderId,
@@ -57,84 +41,58 @@ export class ProviderInitializationBoundary {
   async ensureInitialized(
     plugin: ProviderHost,
     providerId: ProviderId,
-    _reason: string,
-  ): Promise<void> {
+  ): Promise<ProviderWorkspaceServices> {
     if (this.owner && this.owner !== plugin) {
       throw new Error('Provider workspace host differs from the active owner. Dispose it before replacing the host.');
     }
     this.owner = plugin;
-    if (this.services[providerId]) {
-      return;
-    }
+    const existing = this.workspaces.get(providerId);
+    if (existing) return existing.phase === 'initializing' ? existing.promise : existing.services;
 
-    const existing = this.initAttempts[providerId];
-    if (existing) {
-      await existing.promise;
-      return;
-    }
-
-    const generation = this.generation;
-    const promise = plugin.runProviderExecutionTransition(
-      [providerId],
-      (transitionScope) => this.#runInitialize(
-        plugin,
-        providerId,
-        generation,
-        transitionScope,
-      ),
-    );
-    const attempt: ProviderInitializationAttempt = {
-      promise,
-    };
-    this.initAttempts[providerId] = attempt;
+    const workspaces = this.workspaces;
+    const promise = this.#initialize(plugin, providerId, workspaces);
+    const attempt: WorkspaceState = { phase: 'initializing', promise };
+    workspaces.set(providerId, attempt);
     try {
-      await promise;
+      return await promise;
     } finally {
-      if (this.initAttempts[providerId] === attempt) {
-        delete this.initAttempts[providerId];
-      }
+      if (workspaces.get(providerId) === attempt) workspaces.delete(providerId);
     }
   }
 
   getIfInitialized(providerId: ProviderId): ProviderWorkspaceServices | null {
-    return this.services[providerId] ?? null;
+    const state = this.workspaces.get(providerId);
+    return state?.phase === 'ready' ? state.services : null;
   }
 
   async disposeInitialized(): Promise<void> {
-    this.generation += 1;
-    const services = Object.values(this.services);
-    this.services = {};
-    this.initAttempts = {};
+    const workspaces = this.workspaces;
+    this.workspaces = new Map();
     this.owner = null;
-    await Promise.allSettled(services.map(async service => { await service?.dispose?.(); }));
+    await Promise.allSettled([...workspaces.values()].map(async state => {
+      if (state.phase === 'ready') await state.services.dispose?.();
+    }));
   }
 
-  async #runInitialize(
+  async #initialize(
     plugin: ProviderHost,
     providerId: ProviderId,
-    generation: number,
-    transitionScope: ProviderExecutionTransitionScope,
-  ): Promise<void> {
-    const registration = this.registrations[providerId];
-    if (!registration) {
-      throw new Error(`Provider workspace "${providerId}" is not registered.`);
-    }
+    workspaces: Map<ProviderId, WorkspaceState>,
+  ): Promise<ProviderWorkspaceServices> {
+    const services = await plugin.runProviderExecutionTransition([providerId], async transitionScope => {
+      const registration = this.registrations[providerId];
+      if (!registration) throw new Error(`Provider workspace "${providerId}" is not registered.`);
 
-    const context: ProviderWorkspaceInitContext = {
-      plugin,
-      transitionScope,
-    };
-
-    const services = await registration.initialize(context);
-    if (generation !== this.generation) {
-      if (typeof services.dispose === 'function') {
-        await Promise.resolve()
-          .then(() => services.dispose?.())
-          .catch(() => undefined);
+      const initialized = await registration.initialize({ plugin, transitionScope });
+      if (workspaces === this.workspaces) {
+        workspaces.set(providerId, { phase: 'ready', services: initialized });
+      } else {
+        try { await initialized.dispose?.(); } catch { /* Best effort, as in disposeInitialized. */ }
       }
-      return;
-    }
-
-    this.services[providerId] = services;
+      return initialized;
+    });
+    // Disposal can also happen while the transition is releasing its hooks.
+    if (workspaces !== this.workspaces) throw new Error(`Provider workspace "${providerId}" initialization was superseded.`);
+    return services;
   }
 }

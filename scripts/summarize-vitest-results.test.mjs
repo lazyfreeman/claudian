@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -102,14 +102,18 @@ test('real Vitest execution records resolved workers and environment alongside s
     await writeFile(config, `export default ${JSON.stringify({ root: directory, test: { globals: true, include: ['*.test.js'] } })};`);
     const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
     delete env.NODE_TEST_CONTEXT;
-    const run = spawnSync(process.execPath, [
+    const runVitest = () => spawnSync(process.execPath, [
       path.join(root, 'scripts/run-vitest.js'), '--config', config,
       '--maxWorkers=1', '--outputFile', input,
     ], { cwd: root, encoding: 'utf8', env });
+    async function summarize() {
+      const summary = spawnSync(process.execPath, [script, input, output], { cwd: root, encoding: 'utf8', env });
+      assert.equal(summary.status, 0, summary.stderr);
+      return JSON.parse(await readFile(path.join(output, 'timings.json'), 'utf8'));
+    }
+    const run = runVitest();
     assert.equal(run.status, 0, run.stderr);
-    const summary = spawnSync(process.execPath, [script, input, output], { cwd: root, encoding: 'utf8', env });
-    assert.equal(summary.status, 0, summary.stderr);
-    const report = JSON.parse(await readFile(path.join(output, 'timings.json'), 'utf8'));
+    const report = await summarize();
     assert.equal(report.execution.maxWorkers, 1);
     assert.equal(report.runtimeErrors, 0);
     assert.equal(report.execution.nodeVersion, process.version);
@@ -120,15 +124,18 @@ test('real Vitest execution records resolved workers and environment alongside s
     assert.equal(report.tests[0].name, 'example');
     assert.deepEqual(JSON.parse(await readFile(`${input}.progress.json`, 'utf8')).activeModules, []);
     // JSON alone can claim success despite an unhandled runtime error.
-    await writeFile(path.join(directory, 'example.test.js'), "test('runtime error', async () => { setTimeout(() => { Promise.reject(new Error('fixture rejection')); }, 0); await new Promise(resolve => setTimeout(resolve, 20)); });");
-    const rejected = spawnSync(process.execPath, [
-      path.join(root, 'scripts/run-vitest.js'), '--config', config,
-      '--maxWorkers=1', '--outputFile', input,
-    ], { cwd: root, encoding: 'utf8', env });
+    await writeFile(path.join(directory, 'example.test.js'), `
+      test('runtime error', async () => {
+        Promise.reject(new Error('fixture rejection'));
+        await new Promise(resolve => setImmediate(resolve));
+      });
+    `);
+    const rejected = runVitest();
     assert.equal(rejected.status, 1, rejected.stderr);
-    const rejectedMetadata = JSON.parse(await readFile(`${input}.metadata.json`, 'utf8'));
-    assert.equal(rejectedMetadata.unhandledErrors, 1);
-
+    const failedReport = await summarize();
+    assert.equal(failedReport.execution.unhandledErrors, 1);
+    assert.equal(failedReport.runtimeErrors, 1);
+    assert.match(await readFile(path.join(output, 'slowest-tests.md'), 'utf8'), /Unhandled runtime errors: 1\./);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -167,39 +174,28 @@ test('real skipped and load-error suites have no measured execution duration', a
   }
 });
 
-// The final JSON report cannot help when a worker blocks before the run finishes.
-test('interrupted Vitest execution leaves the active module available for CI diagnostics', async () => {
+test('interrupted Vitest execution identifies the active module and reports the termination signal when available', async () => {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'claudian-vitest-interrupted-')));
-  let child;
   try {
     const input = path.join(directory, 'vitest.json');
-    const fixture = path.join(directory, 'blocked.test.js');
-    await writeFile(fixture, "test('blocked', () => { process.stdout.write('HANG_READY\\n'); for (;;) {} });");
+    const fixture = path.join(directory, 'interrupted.test.js');
+    // vmThreads shares the Vitest process, so interrupting it bypasses reporter teardown.
+    await writeFile(fixture, "test('interrupted', () => process.kill(process.pid, 'SIGKILL'));");
     const config = path.join(directory, 'vitest.config.mjs');
     await writeFile(config, `export default ${JSON.stringify({ root: directory, test: { globals: true, pool: 'vmThreads', include: ['*.test.js'] } })};`);
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    child = spawn(process.execPath, [
-      path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config,
+    const interrupted = spawnSync(process.execPath, [
+      path.join(root, 'scripts/run-vitest.js'), '--config', config,
       '--maxWorkers=1', '--outputFile', input,
-      `--reporter=${path.join(root, 'scripts/vitestMetadataReporter.mjs')}`,
-    ], { cwd: directory, env });
-    let output = '';
-    const watchdog = setTimeout(() => child.kill('SIGKILL'), 15_000);
-    try {
-      child.stdout.on('data', data => {
-        output += data;
-        if (output.includes('HANG_READY')) child.kill('SIGKILL');
-      });
-      child.stderr.on('data', data => { output += data; });
-      await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
-    } finally { clearTimeout(watchdog); }
-    assert.ok(output.includes('HANG_READY'), output);
+    ], { cwd: directory, env, encoding: 'utf8', timeout: 15_000 });
+    assert.equal(interrupted.status, 1, interrupted.stderr);
+    // Windows reports a numeric exit code for forced termination.
+    if (process.platform !== 'win32') assert.match(interrupted.stderr, /SIGKILL/);
     const progress = JSON.parse(await readFile(`${input}.progress.json`, 'utf8'));
     assert.equal(progress.activeModules.length, 1);
     assert.equal(path.normalize(progress.activeModules[0]), path.normalize(fixture));
   } finally {
-    child?.kill('SIGKILL');
     await rm(directory, { recursive: true, force: true });
   }
 });

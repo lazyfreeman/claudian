@@ -1,6 +1,8 @@
 import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 
+import { ASYNC_WAIT_TIMEOUT_MS } from '@test/helpers/async';
+
 import type { TargetLaunchSpec } from '@/core/process/execution-target/types';
 import type { JSONRPCError, LegacyDynamicToolSpec, UserInput } from '@/providers/codex/runtime/codexAppServerTypes';
 
@@ -58,7 +60,7 @@ export class CodexRuntimeHarness {
 
   waitForRequest(method: string, processIndex = 0, count = 1, matches: (request: CodexNativeRequest) => boolean = () => true): Promise<CodexNativeTestProcess> {
     return new Promise((resolve, reject) => {
-      const deadline = AbortSignal.timeout(1_000);
+      const deadline = AbortSignal.timeout(ASYNC_WAIT_TIMEOUT_MS);
       const missing = () => {
         this.requestObservers.delete(observe);
         reject(new Error(`Missing Codex request ${method} (count ${count}, process ${processIndex}); received ${JSON.stringify(this.processes[processIndex]?.requests)}`));
@@ -92,8 +94,7 @@ export class CodexNativeTestProcess extends ChildProcess implements ChildProcess
   readonly notifications: Array<{ method: string; params?: unknown }> = [];
   readonly requests: CodexNativeRequest[] = [];
   readonly turns = new Map<string, { id: string; status: string; items: unknown[] }>();
-  readonly subscribed = new Set<string>();
-  readonly unsubscribed = new Set<string>();
+  readonly subscriptions = new Map<string, 'subscribed' | 'unsubscribed'>();
   readonly ephemeral = new Set<string>();
   readonly parents = new Map<string, string>();
   /** Live unified-exec sessions per thread, as `thread/backgroundTerminals/list` reports them. */
@@ -130,9 +131,8 @@ export class CodexNativeTestProcess extends ChildProcess implements ChildProcess
         if (request.method === 'plugin/reconcile' && this.harness.autoReconcile) this.completeReconcile();
         if (request.method === 'thread/start' || request.method === 'thread/resume') {
           const id = request.params.threadId ?? `thread-${++this.harness.threadCounter}`;
-          if (!this.subscribed.has(id)) this.instructions.set(id, request.params.baseInstructions ?? '');
-          this.subscribed.add(id);
-          this.unsubscribed.delete(id);
+          if (this.subscriptions.get(id) !== 'subscribed') this.instructions.set(id, request.params.baseInstructions ?? '');
+          this.subscriptions.set(id, 'subscribed');
           if (request.params.ephemeral) this.ephemeral.add(id);
           this.respond(request.id, { thread: { id, path: `/tmp/${id}.jsonl`, turns: [] }, sandbox: { type: 'dangerFullAccess' } });
         }
@@ -177,8 +177,7 @@ export class CodexNativeTestProcess extends ChildProcess implements ChildProcess
         }
         if (request.method === 'thread/unsubscribe') {
           const threadId = codexThreadId(request.params);
-          this.subscribed.delete(threadId);
-          this.unsubscribed.add(threadId);
+          this.subscriptions.set(threadId, 'unsubscribed');
           this.respond(request.id, { status: 'unsubscribed' });
         }
         if (request.method === 'skills/list' && !this.harness.holdSkills) this.respond(request.id, {
@@ -235,7 +234,7 @@ export class CodexNativeTestProcess extends ChildProcess implements ChildProcess
       this.turns.set(event.threadId, event.turn);
     }
     const threadId = (params as { threadId?: string }).threadId;
-    if (threadId && this.unsubscribed.has(threadId) && !['thread/status/changed', 'thread/closed'].includes(method)) return;
+    if (threadId && this.subscriptions.get(threadId) === 'unsubscribed' && !['thread/status/changed', 'thread/closed'].includes(method)) return;
     this.stdout.write(`${JSON.stringify({ method, params })}\n`);
   }
   /** The model starts a unified-exec session that keeps running after it yields. */

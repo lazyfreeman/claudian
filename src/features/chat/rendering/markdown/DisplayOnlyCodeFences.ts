@@ -19,8 +19,16 @@ function isPrismHighlighter(value: unknown): value is PrismHighlighter {
 export interface DisplayOnlyCodeFence {
   placeholderLanguage: string;
   originalLanguage: string;
+  /** The info string after the language, which the rendered DOM does not keep. */
+  attributes: string;
   /** False while a streaming fence still lacks its closing fence. */
   closed: boolean;
+}
+
+/** A fence's rendered `code` element, once its display language is restored. */
+export interface RestoredCodeFence {
+  fence: DisplayOnlyCodeFence;
+  code: HTMLElement;
 }
 
 export interface PreparedDisplayOnlyCodeFences {
@@ -55,7 +63,7 @@ export function prepareDisplayOnlyCodeFences(
       }
 
       const placeholderLanguage = `${PLACEHOLDER_LANGUAGE_PREFIX}${fences.length}`;
-      fences.push({ placeholderLanguage, originalLanguage, closed: fence.closed });
+      fences.push({ placeholderLanguage, originalLanguage, attributes: languageMatch[3].trim(), closed: fence.closed });
 
       const transformedInfo = `${languageMatch[1]}${placeholderLanguage}${languageMatch[3]}`;
       return opener.slice(0, fence.infoStart)
@@ -75,7 +83,8 @@ export async function restoreDisplayOnlyCodeFences(
   container: HTMLElement,
   fences: readonly DisplayOnlyCodeFence[],
   options?: { highlightOpenFences?: boolean },
-): Promise<void> {
+): Promise<RestoredCodeFence[]> {
+  const restored: RestoredCodeFence[] = [];
   const codeBlocks: HTMLElement[] = [];
 
   for (const fence of fences) {
@@ -87,23 +96,35 @@ export async function restoreDisplayOnlyCodeFences(
 
     code.classList.remove(placeholderClass);
     code.classList.add(`language-${fence.originalLanguage}`);
+    restored.push({ fence, code });
     if (fence.closed || options?.highlightOpenFences !== false) codeBlocks.push(code);
   }
 
   if (codeBlocks.length === 0) {
-    return;
+    return restored;
   }
 
   try {
     const prism: unknown = await loadPrism();
     if (!isPrismHighlighter(prism)) {
-      return;
+      return restored;
     }
     for (const code of codeBlocks) {
       prism.highlightElement(code);
     }
   } catch {
     // Language restoration is authoritative; highlighting is best-effort.
+  }
+  return restored;
+}
+
+/** Highlights one code element whose text changed after its fence was restored; best-effort like the rest. */
+export async function highlightCode(code: HTMLElement): Promise<void> {
+  try {
+    const prism: unknown = await loadPrism();
+    if (isPrismHighlighter(prism)) prism.highlightElement(code);
+  } catch {
+    // The plain text stays readable and copyable.
   }
 }
 

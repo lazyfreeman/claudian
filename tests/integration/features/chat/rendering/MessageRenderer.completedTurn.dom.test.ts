@@ -31,13 +31,13 @@ import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvi
 
 let defaultHost: Awaited<ReturnType<typeof createChatFeatureHost>>;
 
-function setup(providerId = 'claude') {
+function setup(providerId = 'claude', capabilities = ProviderRegistry.getCapabilities(providerId)) {
   const messagesEl = document.body.createDiv();
   const fork = vi.fn().mockResolvedValue(undefined);
   const renderer = new MessageRenderer(
     defaultHost,
     new Component(),
-    messagesEl, undefined, fork, () => ProviderRegistry.getCapabilities(providerId),
+    messagesEl, undefined, fork, () => capabilities,
   );
   return { renderer, messagesEl, fork };
 }
@@ -355,8 +355,8 @@ it('keeps a bare interrupt marker visible when its turn produced no output', () 
   renderer.dispose();
 });
 
-it.each(['claude', 'antigravity'] as const)('offers %s fork on the final live response of a multi-message turn', async providerId => {
-  const { renderer, messagesEl, fork } = setup(providerId);
+it('offers fork on the final live response of a multi-message turn', async () => {
+  const { renderer, messagesEl, fork } = setup();
   for (const message of messages) {
     const el = renderer.addMessage(message);
     if (message.role === 'assistant') {
@@ -389,41 +389,6 @@ it('offers OpenCode fork on every checkpointed reply and keeps it when another t
   expect((await axe(messagesEl)).violations).toEqual([]);
   renderer.addMessage({ id: 'u3', role: 'user', content: 'Continue', timestamp: 8 });
   expect(forkTargets()).toEqual(['a2', 'a3']);
-  renderer.dispose();
-});
-
-it('offers an Antigravity full-session fork only on the latest reply, without a native id, until another turn starts', async () => {
-  const { renderer, messagesEl, fork } = setup('antigravity');
-  // A live agy reply carries no native id; the fork copies the whole session.
-  const latest: ChatMessage = { id: 'a3', role: 'assistant', content: 'Latest answer', timestamp: 7 };
-  renderer.renderMessages([...messages, { id: 'u2', role: 'user', content: 'Next', timestamp: 6 }, latest], () => 'Hello');
-  const buttons = within(messagesEl).getAllByRole('button', { name: 'Fork conversation' });
-  expect(buttons.map(button => button.closest('[data-message-id]')?.getAttribute('data-message-id'))).toEqual(['a3']);
-  expect(buttons[0].getAttribute('type')).toBe('button');
-  fireEvent.click(buttons[0]);
-  await Promise.resolve();
-  expect(fork).toHaveBeenCalledWith('a3');
-  expect((await axe(messagesEl)).violations).toEqual([]);
-  renderer.addMessage({ id: 'u3', role: 'user', content: 'Continue', timestamp: 8 });
-  expect(within(messagesEl).queryByRole('button', { name: 'Fork conversation' })).toBeNull();
-  renderer.dispose();
-});
-
-it('offers an Antigravity fork on the latest reply when earlier messages are revealed while it runs', () => {
-  const { renderer, messagesEl } = setup('antigravity');
-  const history: ChatMessage[] = Array.from({ length: 50 }, (_, index) => ({
-    id: `m${index}`, role: index % 2 ? 'assistant' : 'user', content: `Message ${index}`, timestamp: testDate({ seconds: index }).getTime(),
-  }));
-  const prompt: ChatMessage = { id: 'prompt', role: 'user', content: 'Latest prompt', timestamp: testDate({ seconds: 50 }).getTime() };
-  const reply: ChatMessage = { id: 'reply', role: 'assistant', content: 'Latest answer', timestamp: testDate({ seconds: 51 }).getTime() };
-  renderer.renderMessages([...history, prompt], () => 'Hello');
-  renderer.addMessage(reply);
-  renderer.revealEarlierMessages(true);
-  expect(messagesEl.querySelector('[data-message-id="m0"]')).not.toBeNull();
-  renderer.finalizeResponse(reply, [...history, prompt, reply]);
-  const forkTargets = within(messagesEl).getAllByRole('button', { name: 'Fork conversation' })
-    .map(button => button.closest('[data-message-id]')?.getAttribute('data-message-id'));
-  expect(forkTargets).toEqual(['reply']);
   renderer.dispose();
 });
 
@@ -577,7 +542,22 @@ it('shows only final whole-turn OpenCode throughput across consecutive compactio
   renderer.dispose();
 });
 
-it.each(['claude', 'pi', 'opencode', 'codex'])('shows native throughput for %s on replay', async (provider) => {
+it('shows a restored agent card and the reasoning and first output breakdown', () => {
+  const { renderer, messagesEl } = setup('antigravity');
+  const agent = { id: 'spawn', description: 'Reader', isExpanded: false, status: 'completed' as const, toolCalls: [], result: 'Reported' };
+  renderer.renderMessages([messages[0], {
+    ...messages[2], turnStats: { outputTokens: 160, durationMs: 4440, reasoningTokens: 84, firstOutputMs: 1250 },
+    toolCalls: [{ id: 'spawn', name: 'spawn_agent', status: 'completed', input: { target: 'Reader' }, subagent: agent }],
+    contentBlocks: [{ type: 'tool_use', toolId: 'spawn' }, { type: 'text', content: 'Done' }],
+  }], () => 'Hello');
+  expect(within(messagesEl).getByText('36.0 tok/s').getAttribute('aria-label'))
+    .toBe('160 tokens · 4.4s · 84 reasoning tokens · First output in 1.3s');
+  fireEvent.click(within(messagesEl).getByRole('button', { name: 'Worked for 01:05' }));
+  expect(within(messagesEl).getByRole('button', { name: 'Open Reader in the task panel' })).toBeDefined();
+  renderer.dispose();
+});
+
+it.each(['claude', 'pi', 'opencode', 'codex', 'antigravity'])('shows native throughput for %s on replay', async (provider) => {
   const { renderer, messagesEl } = setup(provider);
   const response = { ...messages[2], turnStats: { outputTokens: 125, durationMs: 2500 } };
   renderer.renderMessages([messages[0], response], () => 'Hello');
@@ -591,11 +571,14 @@ it.each(['claude', 'pi', 'opencode', 'codex'])('shows native throughput for %s o
 });
 
 it.each([
-  ['antigravity', { outputTokens: 125, durationMs: 2500 }],
-  ['claude', undefined],
-])('omits unavailable or unsupported throughput (%s, %j)', (provider, turnStats) => {
-  const { renderer, messagesEl } = setup(provider as string);
-  renderer.renderMessages([messages[0], { ...messages[2], turnStats } as ChatMessage], () => 'Hello');
+  { supported: false, turnStats: { outputTokens: 125, durationMs: 2500 } },
+  { supported: true, turnStats: undefined },
+])('omits unavailable or unsupported throughput (supported: $supported)', ({ supported, turnStats }) => {
+  const { renderer, messagesEl } = setup('antigravity', {
+    ...ProviderRegistry.getCapabilities('antigravity'), supportsResponseThroughput: supported,
+  });
+  renderer.renderMessages([messages[0], { ...messages[2], turnStats }], () => 'Hello');
+  expect(within(messagesEl).getByText('Fixed the bug.')).toBeDefined();
   expect(within(messagesEl).queryByText(/tok\/s/)).toBeNull();
   renderer.dispose();
 });
@@ -920,6 +903,30 @@ it.each([65, undefined])('localizes completed work disclosures (duration: %s)', 
     fireEvent.click(header);
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(within(messagesEl).getByText('Fixed the bug.')).toBeDefined();
+  } finally {
+    renderer.dispose();
+    setLocale('en');
+  }
+});
+
+it('localizes conversation branch controls', () => {
+  const englishFromPrompt = t('chat.branching.fromPrompt');
+  setLocale('zh-CN');
+  const messagesEl = document.body.createDiv();
+  const renderer = new MessageRenderer(
+    defaultHost,
+    new Component(),
+    messagesEl, undefined, undefined, () => ProviderRegistry.getCapabilities('pi'),
+    { navigate: vi.fn().mockResolvedValue(undefined), isBusy: () => false },
+  );
+  try {
+    expect(t('chat.branching.fromPrompt')).not.toBe(englishFromPrompt);
+    renderer.renderMessages([messages[0], { id: 'user', role: 'user', content: 'Try B', timestamp: 1,
+      userMessageId: 'b', treeBranches: ['a', 'b'] }], () => 'Hello');
+    for (const key of ['chat.branching.previous', 'chat.branching.next', 'chat.branching.fromPrompt'] as const) {
+      expect(within(messagesEl).getByRole('button', { name: t(key) })).toBeDefined();
+    }
+    expect(within(messagesEl).getByLabelText(t('chat.branching.position', { index: 2, count: 2 }))).toBeDefined();
   } finally {
     renderer.dispose();
     setLocale('en');

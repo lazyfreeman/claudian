@@ -1,4 +1,5 @@
-import { NativePeer, rootFollow } from '@test/helpers/deepseek/NativePeer';
+import { ASYNC_WAIT_TIMEOUT_MS } from '@test/helpers/async';
+import { jobsOf, NativePeer, rootFollow } from '@test/helpers/deepseek/NativePeer';
 import { nativeRequest } from '@test/helpers/deepseek/NativeRequest';
 import { testDate } from '@test/helpers/testClock';
 
@@ -148,6 +149,8 @@ describe('background tasks', () => {
   it('keeps a foreground job a re-follow finds still running out of the list', async () => {
     observer = await observeRoot([record(0, 'turn/start', { turn: 1 }), record(1, 'tool/call', { callId: 'fg', name: 'bash' }), record(2, 'job/registered', job({ callId: 'fg', rootCallId: 'fg' }))]);
     expect(observer.backgroundTasks(() => undefined)).toEqual([]);
+    expect(observer.ownedJobs()).toMatchObject([{ id: 'job' }]);
+    expect(observer.hasWork()).toBe(true);
   });
 
   it('drops a settled job that the coalesced job list still names running', async () => {
@@ -159,6 +162,17 @@ describe('background tasks', () => {
     peer.send('session/follow', record(4, 'tool/result', { message: { toolCallId: 'fg', content: [] } }), rootFollow('root'));
     await streamBarrier();
     expect(observer.backgroundTasks(() => undefined)).toEqual([]);
+    expect(observer.ownedJobs()).toEqual([]);
+    expect(observer.hasWork()).toBe(false);
+
+    peer.send('job/list', { type: 'rows', jobs: [
+      { id: 'job', owner: 'root', status: 'running' },
+      { id: 'other', owner: 'root', status: 'stopping' },
+    ] }, jobsOf('root'));
+    await streamBarrier();
+    expect(observer.backgroundTasks(() => undefined)).toMatchObject([{ id: 'other' }]);
+    expect(observer.ownedJobs()).toEqual([{ id: 'other', owner: 'root', status: 'stopping' }]);
+    expect(observer.hasWork()).toBe(true);
   });
 
   it('lists a code-mode job once its sub-call returns', async () => {
@@ -183,7 +197,7 @@ async function streamBarrier(): Promise<void> {
 }
 
 async function until(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + ASYNC_WAIT_TIMEOUT_MS;
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error('Native fixture condition timed out.');
     await new Promise(resolve => setTimeout(resolve, 5));

@@ -32,6 +32,7 @@ import { VIEW_TYPE_CLAUDIAN } from './core/types';
 import { ClaudianView } from './features/chat/ClaudianView';
 import { ConversationLifecycle } from './features/chat/conversation/ConversationLifecycle';
 import { InactiveSessionArchiver } from './features/chat/conversation/InactiveSessionArchiver';
+import { WIDGET_SETTING_CHANGE } from './features/chat/rendering/widgets/WidgetFrameHost';
 import {
   CLAUDIAN_TURN_ENDED_EVENT,
   type ClaudianAPI,
@@ -52,7 +53,9 @@ import { ZenModeController } from './features/chat/zen/ZenModeController';
 import { createInlineEditCommand } from './features/inline-edit/inlineEditCommand';
 import { InlineEditSessionOwner } from './features/inline-edit/InlineEditSessionOwner';
 import { ClaudianSettingTab } from './features/settings/ClaudianSettings';
+import { t } from './i18n/i18n';
 import { getBuiltInProviderDefaultConfigs } from './providers/defaultProviderConfigs';
+import { settleFailures } from './utils/error';
 
 // Runs after every import above has evaluated.
 StartupProfiler.finishModuleEvaluation();
@@ -113,8 +116,10 @@ export default class ClaudianPlugin extends Plugin {
   private modelMetadataMigration: Promise<void> | null = null;
   /** Startup's reconciliation waiting for the default WSL distro; the model metadata migration starts after it. */
   private deferredReconciliation: Promise<void> | null = null;
-  private sessionInputCleanup: Promise<void> | null = null;
-  private sessionInputCleanupTimer: number | null = null;
+  private sessionInputCleanup:
+    | { phase: 'scheduled'; timer: number }
+    | { phase: 'started'; promise: Promise<void> }
+    | null = null;
   private appProcessQuitRef: EventRef | null = null;
 
   async onload() {
@@ -190,12 +195,18 @@ export default class ClaudianPlugin extends Plugin {
       this.addSettingTab(this.settingsTab);
       this.sessionMetadata.scheduleRemainingLoad();
       this.app.workspace.onLayoutReady(() => {
-        if (this.isUnloading || this.sessionInputCleanup || this.sessionInputCleanupTimer !== null) return;
-        this.sessionInputCleanupTimer = window.setTimeout(() => {
-          this.sessionInputCleanupTimer = null;
+        if (this.isUnloading || this.sessionInputCleanup) return;
+        const timer = window.setTimeout(() => {
           if (this.isUnloading) return;
-          this.sessionInputCleanup = this.storage.cleanupObsoleteSessionInputs(this.lifetime.signal);
+          this.sessionInputCleanup = {
+            phase: 'started',
+            promise: this.storage.cleanupObsoleteSessionInputs(this.lifetime.signal),
+          };
         }, 0);
+        this.sessionInputCleanup = { phase: 'scheduled', timer };
+      });
+      this.app.workspace.onLayoutReady(() => {
+        if (!this.isUnloading && this.settings.enableWidgets) this.ensureWidgetGuide();
       });
       // Started early so the first provider launch rarely waits for the shell.
       this.app.workspace.onLayoutReady(() => { void resolveLoginShellPath(); });
@@ -208,6 +219,14 @@ export default class ClaudianPlugin extends Plugin {
     } finally {
       StartupProfiler.finishOnload();
     }
+  }
+
+  /**
+   * Writes the widget guide the system prompt points agents to. A failed write is not reported: an agent
+   * that cannot read the guide still has the prompt's own widget rules.
+   */
+  private ensureWidgetGuide(): void {
+    void this.storage.widgetGuide.ensure().catch(() => undefined);
   }
 
   private get isUnloading(): boolean {
@@ -223,9 +242,9 @@ export default class ClaudianPlugin extends Plugin {
     // Return any zen presentation to its view before asynchronous shutdown.
     this.zenMode.dispose();
     this.fontScale.dispose();
-    if (this.sessionInputCleanupTimer !== null) {
-      window.clearTimeout(this.sessionInputCleanupTimer);
-      this.sessionInputCleanupTimer = null;
+    if (this.sessionInputCleanup?.phase === 'scheduled') {
+      window.clearTimeout(this.sessionInputCleanup.timer);
+      this.sessionInputCleanup = null;
     }
     this.inlineEditSessions.dispose();
     StartupProfiler.freeze();
@@ -241,14 +260,20 @@ export default class ClaudianPlugin extends Plugin {
       providers: ProviderRegistry,
       providerSettings: ProviderSettingsCoordinator,
       isUnloading: () => this.isUnloading,
-      publishCommittedSettings: async (settings, previous) => this.chatViews.publishSettings(settings, previous),
+      publishCommittedSettings: async (settings, previous) => {
+        if (settings.enableWidgets !== previous.enableWidgets) {
+          if (settings.enableWidgets) this.ensureWidgetGuide();
+          this.app.workspace.trigger(WIDGET_SETTING_CHANGE);
+        }
+        return this.chatViews.publishSettings(settings, previous);
+      },
       // No chat view can hold tabs before loading completes and assigns the lifecycle.
       onConversationDeleted: conversationId => this.conversationLifecycle.resetDeletedConversationTabs(conversationId),
       onConversationListChanged: () => this.chatViews.notifyConversationListChanged(),
       onAllMetadataLoaded: () => this.inactiveSessionArchiver.request(),
-      ensureProviderWorkspace: providerId => (
-        ProviderWorkspaceRegistry.ensureInitialized(this.providerHost, providerId, 'history')
-      ),
+      ensureProviderWorkspace: async providerId => {
+        await ProviderWorkspaceRegistry.ensureInitialized(this.providerHost, providerId);
+      },
       getSessionArchive: providerId => this.providerHost.getSessionArchive(providerId),
     });
     const settings = domains.settings;
@@ -264,7 +289,6 @@ export default class ClaudianPlugin extends Plugin {
 
     this.providerChatOptions = new ProviderChatOptionsReconciler({
       settings,
-      providers: ProviderRegistry,
       providerSettings: ProviderSettingsCoordinator,
       reconcileConversationModels: providerId => domains.conversationRepository.reconcileSelectedModels(providerId),
       onSettingsReconciled: () => this.settingsTab?.refreshModelOptions(),
@@ -272,7 +296,9 @@ export default class ClaudianPlugin extends Plugin {
       onReconciled: providerId => this.chatViews.refreshModelSelector(providerId),
     });
     const notifyProviderChatOptionsChanged = (providerId: ProviderId): Promise<void> => (
-      this.providerChatOptions.notifyChanged(providerId)
+      this.providerChatOptions.notifyChanged(providerId).catch(() => {
+        new Notice(t('settings.modelPicker.reconcileFailed', { provider: ProviderRegistry.getProviderDisplayName(providerId) }));
+      })
     );
     const environment = new EnvironmentSettingsService({
       getSettings: () => settings.getCommittedSettings(),
@@ -281,8 +307,9 @@ export default class ClaudianPlugin extends Plugin {
       providers: ProviderRegistry,
       providerSettings: ProviderSettingsCoordinator,
       onEnvironmentApplied: async (providerIds) => {
-        this.chatViews.invalidateProviderCommandCaches(providerIds);
-        await Promise.all(providerIds.map(notifyProviderChatOptionsChanged));
+        const errors = this.chatViews.invalidateProviderCommandCaches(providerIds);
+        errors.push(...await settleFailures(providerIds.map(id => this.providerChatOptions.notifyChanged(id))));
+        if (errors.length) throw new AggregateError(errors, 'Environment refresh failed.');
       },
     });
     this.providerHost = new ClaudianProviderHost({
@@ -308,21 +335,21 @@ export default class ClaudianPlugin extends Plugin {
     };
     this.featureHost = new ClaudianFeatureHost(featureDomains);
     this.sessionRuntimes = new SessionRuntimePool({
-      createRuntime: identity => createChatSessionRuntime(this.chatHost, identity),
+      createRuntime: (identity, claim) => createChatSessionRuntime(this.chatHost, identity, claim),
       releaseHistory: (id, canRelease) => domains.conversationRepository.releaseHistory(id, canRelease),
       readNativeHistoryRevision: id => domains.conversationRepository.readNativeHistoryRevision(id),
       // Returning to a recent session skips reloading and parsing its transcript.
       retainedDetachedSessions: 3,
       onChanged: () => this.chatViews.notifyConversationListChanged(),
       onStatusChanged: () => this.chatViews.notifySessionStatusChanged(),
-      onSessionSettled: sessionId => {
+      onTurnEnded: sessionId => {
         this.app.workspace.trigger(CLAUDIAN_TURN_ENDED_EVENT, { sessionId } satisfies ClaudianTurnEndedEvent);
       },
       onSessionSignal: (sessionId, signal) => {
         const event = toClaudianWorkspaceEvent(sessionId, signal);
         this.app.workspace.trigger(event.name, event.payload);
       },
-      onError: () => { new Notice('Session state could not be saved. It remains in memory.'); },
+      onError: () => { new Notice(t('chat.sessionRuntime.stateNotSaved')); },
     });
     this.sessionMessaging = new SessionMessagingService({
       getHost: () => this.chatHost,
@@ -376,7 +403,7 @@ export default class ClaudianPlugin extends Plugin {
     try {
       await Promise.allSettled([
         this.sessionMetadata?.dispose(),
-        this.sessionInputCleanup,
+        this.sessionInputCleanup?.phase === 'started' ? this.sessionInputCleanup.promise : undefined,
         ...this.views.getAllViews().map(view => view.prepareForPluginUnload()),
       ]);
       // Admitted native archive work needs provider services that are disposed below.

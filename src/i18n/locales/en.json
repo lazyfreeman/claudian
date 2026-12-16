@@ -27,6 +27,41 @@
     "selectAvailableModel": "Select an available model before sending.",
     "reloadingHistory": "This chat changed outside Claudian and is reloading. Send again when it finishes.",
     "changedOutsideWithBackgroundTask": "This chat continued outside Claudian while a background task from its earlier session is still running. Stop the task or wait for it to finish, then send again.",
+    "lineage": {
+      "created": "Created",
+      "lastActive": "Last active",
+      "startedBy": "Started by",
+      "forkedFrom": "Forked from",
+      "started": "Started",
+      "forked": "Forked",
+      "openParent": "Open parent session",
+      "agentSessions": {
+        "one": "{count} agent session",
+        "few": "{count} agent sessions",
+        "other": "{count} agent sessions"
+      },
+      "sessions": {
+        "one": "{count} session",
+        "few": "{count} sessions",
+        "other": "{count} sessions"
+      },
+      "agents": {
+        "one": "{count} Agent Session",
+        "few": "{count} Agent Sessions",
+        "other": "{count} Agent Sessions"
+      },
+      "forks": {
+        "one": "{count} Fork",
+        "few": "{count} Forks",
+        "other": "{count} Forks"
+      }
+    },
+    "titleGeneration": {
+      "generate": "Generate title",
+      "regenerate": "Regenerate title",
+      "pending": "Generating title...",
+      "failed": "Failed to generate title"
+    },
     "selectAvailableTitleModel": "Select an available title model in Claudian settings.",
     "rewind": {
       "confirmMessage": "Rewind to this point? File changes after this message may be overwritten or removed. This cannot be undone.",
@@ -63,13 +98,25 @@
       "failed": "Fork failed: {error}",
       "unavailableStreaming": "Cannot fork while streaming",
       "unavailableNoUuid": "Cannot fork: missing message identifiers",
-      "unavailableNotLatest": "This provider can fork only from the latest reply",
       "errorCLIOutdated": "Update {cli} to fork conversations",
       "errorHistoryUnavailable": "Native history is unavailable",
       "errorInvalidFork": "The provider returned an invalid fork",
       "errorMessageNotFound": "Message not found",
       "errorNoSession": "No session ID available",
       "errorNoActiveTab": "No active tab"
+    },
+    "branching": {
+      "previous": "Previous branch",
+      "next": "Next branch",
+      "fromPrompt": "Branch from this prompt",
+      "position": "Branch {index} of {count}",
+      "busy": "Wait for the current response to finish.",
+      "noPrevious": "No previous branch.",
+      "noNext": "No next branch.",
+      "savedRequired": "Branching is available after this prompt is saved.",
+      "collapseSide": "Collapse side chat before changing conversation branches.",
+      "clearDraft": "Save or clear your draft before changing conversation branches.",
+      "reconcileFailed": "Could not reconcile conversation branch: {error}"
     },
     "quote": {
       "buttonLabel": "Quote"
@@ -81,6 +128,12 @@
     "mermaid": {
       "diagramAlt": "Mermaid diagram",
       "showSource": "Show diagram source"
+    },
+    "widget": {
+      "generating": "Generating visual…",
+      "frameTitle": "Interactive widget",
+      "showSource": "Show widget source",
+      "scriptError": "Widget script error: {message}"
     },
     "backgroundTasks": {
       "title": "Background tasks",
@@ -198,6 +251,9 @@
     "showEarlierMessages": "Show earlier messages",
     "renderFailed": "Failed to render message content.",
     "interruptedHint": "· What should Claudian do instead?",
+    "sessionRuntime": {
+      "stateNotSaved": "Session state could not be saved. It remains in memory."
+    },
     "sessions": {
       "empty": "No conversations",
       "noMatch": "No matching sessions",
@@ -220,7 +276,9 @@
       "missingPath": "Linked content: {path}. Missing content",
       "noContent": "No Linked content",
       "missingNotice": "Linked content is missing: {path}",
-      "openFailed": "Failed to open Linked content: {error}"
+      "openFailed": "Failed to open Linked content: {error}",
+      "updatePathsFailed": "Failed to update Linked content paths",
+      "updatePinnedFailed": "Failed to update pinned Linked content"
     },
     "selectedContext": {
       "line": "{count} line selected",
@@ -303,6 +361,11 @@
       "agentCount": "{count} agent",
       "agentCountPlural": "{count} agents"
     },
+    "antigravityTurnFailed": "Antigravity failed to run this request.",
+    "throughput": {
+      "reasoning": "{count} reasoning tokens",
+      "firstOutput": "First output in {time}"
+    },
     "subagentUI": {
       "taskCompleted": "Background task completed.",
       "taskStopped": "Background task stopped.",
@@ -347,7 +410,7 @@
       "current": "Permission mode: {mode}",
       "changeFailed": "Failed to change permission mode",
       "antigravity": {
-        "autoDesc": "Approve sandboxed commands and edits, including some outside the vault; review riskier access"
+        "autoDesc": "Auto-approve sandboxed commands and edits under agy rules, including some outside the vault. Review riskier access"
       },
       "claude": {
         "autoDesc": "Claude handles permission decisions",
@@ -644,6 +707,7 @@
       "guidance": "Choose an enabled model in provider settings. If discovery failed, refresh the model list.",
       "model": "Model",
       "empty": "No models available. Check provider settings and refresh the model list if discovery failed.",
+      "changeModel": "Change model ({label})",
       "changeModelFailed": "Failed to change model",
       "defaultEffort": "Default",
       "effortLabel": "effort {label}",
@@ -655,6 +719,7 @@
       "speed": "Speed",
       "speedActive": "speed {label}",
       "standard": "Standard",
+      "extraHigh": "Extra High",
       "changeTierFailed": "Failed to change service tier"
     },
     "navigation": {
@@ -834,7 +899,10 @@
       "providers": "Providers",
       "skills": "Skills"
     },
+    "saveFailed": "Could not save settings.",
+    "refreshFailed": "Settings were saved, but the view could not refresh.",
     "providerSettings": {
+      "loading": "Loading {provider} settings…",
       "unavailable": "Provider settings are unavailable.",
       "loadFailed": "Could not load provider settings: {message}"
     },
@@ -904,6 +972,10 @@
       "desc": "File access in Approve for me and Ask for approval modes. Read only asks before every edit; Full access ignores this."
     },
     "environment": "Environment",
+    "environmentReview": "Review environment ownership for: {names}",
+    "environmentApplied": "Environment variables applied.",
+    "environmentSaveFailed": "Could not complete environment update.",
+    "environmentRefreshFailed": "Environment variables were saved, but some controls could not refresh.",
     "sharedEnvironment": {
       "name": "Shared environment",
       "desc": "Provider-neutral runtime variables shared across all providers. Use this for PATH, proxy, cert, and temp variables."
@@ -931,6 +1003,12 @@
         "update": "Update",
         "cancel": "Cancel"
       },
+      "saved": "Environment snippet \"{name}\" saved",
+      "updated": "Environment snippet \"{name}\" updated",
+      "deleted": "Environment snippet \"{name}\" deleted",
+      "saveFailed": "Could not complete environment snippet save",
+      "updateFailed": "Could not complete environment snippet update",
+      "refreshFailed": "Environment snippet was saved, but settings refresh failed.",
       "insertFailed": "Failed to insert snippet",
       "deleteConfirm": "Delete environment snippet \"{name}\"?",
       "deleteFailed": "Failed to delete snippet"
@@ -974,9 +1052,12 @@
       "left": "Left",
       "right": "Right"
     },
-    "enableAutoScroll": {
+    "autoScrollMode": {
       "name": "Auto-scroll during streaming",
-      "desc": "Automatically scroll to the bottom as Claude streams responses. Disable to stay at the top and read from the beginning."
+      "desc": "Scroll up to pause. With “Always follow” selected, return to the bottom to resume.",
+      "off": "Off",
+      "prompt": "Keep latest prompt visible",
+      "always": "Always follow"
     },
     "enableFlavorTexts": {
       "name": "Playful waiting messages",
@@ -985,6 +1066,10 @@
     "deferMathRenderingDuringStreaming": {
       "name": "Defer math rendering during streaming",
       "desc": "Show raw LaTeX while responses stream, then render math once when each text block completes."
+    },
+    "enableWidgets": {
+      "name": "Interactive widgets",
+      "desc": "Let replies show charts, diagrams, and interactive explainers. Widgets run in a sandbox without access to your vault or the web, though they cannot fully block WebRTC or DNS lookups. Turn off to show widget code as code."
     },
     "pluginRenderedFenceLanguages": {
       "name": "Fence languages rendered by plugins",
@@ -1039,7 +1124,7 @@
     },
     "modelPicker": {
       "name": "Visible models",
-      "desc": "Choose which models are available in the chat selector. Drag to reorder them; the provider uses the first currently usable model as its default. Select at least one model to use this provider.",
+      "desc": "Select at least one model to use this provider. Drag to reorder models in the chat selector. New chats use the last model you selected when available. Otherwise, this provider uses the first available model.",
       "browse": "Browse models",
       "filterLabel": "Filter {provider} models",
       "searchPlaceholder": "Filter by model, provider, or ID...",
@@ -1055,9 +1140,12 @@
       "available": "{count} available",
       "noneDiscovered": "No models discovered yet",
       "selected": "Selected ({count})",
+      "aliasSaveFailed": "Could not save model alias. Try again.",
+      "selectionSaveFailed": "Could not save model selection. Try again.",
+      "refreshFailed": "Saved, but some model controls could not refresh.",
+      "reconcileFailed": "Could not update models for {provider}.",
       "clearAllLabel": "Clear all selected {provider} models",
       "reorderLabel": "Reorder {model}; drag or use the Up and Down Arrow keys",
-      "default": "Default",
       "unavailable": "Unavailable",
       "aliasLabel": "Alias (optional)",
       "removeLabel": "Remove {model}",
@@ -1109,10 +1197,6 @@
         "concise": "Concise",
         "detailed": "Detailed",
         "off": "Off"
-      },
-      "ultraEffort": {
-        "name": "Enable ultra effort",
-        "desc": "Allow Ultra in the effort selector for Codex models that advertise support. Ultra uses maximum reasoning with automatic task delegation."
       },
       "environment": {
         "name": "Codex environment",
@@ -1274,17 +1358,22 @@
           "instructions": "No instructions. Add them to the file and sync again.",
           "unreadable": "Its frontmatter can't be read. Fix the file and sync again.",
           "sharedConflict": "A shared skill named \"{name}\" already exists.",
-          "itemConflict": "Another item is also named \"{name}\"."
+          "itemConflict": "Another item is also named \"{name}\".",
+          "linkChange": "These links may point elsewhere after the move ({paths}).",
+          "sharedUnavailable": "Could not read the shared skill “{name}”. Choose another name or check file access."
         },
         "options": {
           "fix": "Fix",
           "replace": "Replace shared skill",
           "discard": "Discard (move to trash)",
-          "keep": "Keep as command"
+          "keep": "Keep as command",
+          "allowLinkChange": "Move with these links"
         },
         "continue": "Continue",
         "confirmTitle": "Replace .claude/skills with a link?",
         "confirmBody": ".claude/skills will be replaced by a link to .agents/skills. This can't be undone.",
+        "changed": "The vault changed since the preview. Run Sync again.",
+        "restoreFailed": "Could not restore {backup} to {original}. {error}",
         "repairBody": ".claude/skills will be replaced by a link to .agents/skills. The folder it points to now is not changed.",
         "linkBody": "Creates .claude/skills as a link to .agents/skills so Claude Code uses the shared skills. No files move.",
         "linkWithItemsBody": "Commands become skills, then .claude/skills is created as a link to .agents/skills. This can't be undone.",
@@ -1306,6 +1395,8 @@
         "name": "WSL distro override",
         "desc": "Optional advanced override. Leave empty to infer the distro from a WSL workspace path when possible, otherwise use the default WSL distro."
       },
+      "saveFailed": "Could not save the launch settings. Try again.",
+      "refreshFailed": "Launch settings were saved, but the installation could not refresh.",
       "wslWindowsPath": "WSL mode expects a Linux command or Linux absolute path, not a Windows executable path."
     },
     "notifyOnTurnComplete": {

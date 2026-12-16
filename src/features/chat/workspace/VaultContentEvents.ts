@@ -2,6 +2,7 @@ import type { EventRef, TAbstractFile, Vault } from 'obsidian';
 import { Notice, TFolder } from 'obsidian';
 
 import type { SessionRuntimePool } from '@/features/chat/sessions/SessionRuntimePool';
+import { t } from '@/i18n/i18n';
 
 const VAULT_REFRESH_DELAY_MS = 50;
 
@@ -21,8 +22,7 @@ export interface VaultContentEventsDeps {
  * durable Linked content reconciliation, and coalesces the resulting list refreshes.
  */
 export class VaultContentEvents {
-  private refreshTimer: number | undefined;
-  private disposed = false;
+  private refresh: 'idle' | 'disposed' | { timer: number } = 'idle';
 
   constructor(private readonly deps: VaultContentEventsDeps) {}
 
@@ -30,21 +30,20 @@ export class VaultContentEvents {
     const { vault } = this.deps;
     registerEvent(vault.on('rename', (file, oldPath) => {
       void this.handleRename(file, oldPath).catch(() => {
-        new Notice('Failed to update linked content paths');
+        new Notice(t('chat.linkedContent.updatePathsFailed'));
       });
     }));
     registerEvent(vault.on('delete', (file) => {
       void this.handleDelete(file).catch(() => {
-        new Notice('Failed to update pinned linked content');
+        new Notice(t('chat.linkedContent.updatePinnedFailed'));
       });
     }));
     registerEvent(vault.on('create', file => this.handleCreate(file)));
   }
 
   dispose(): void {
-    this.disposed = true;
-    window.clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    if (typeof this.refresh === 'object') window.clearTimeout(this.refresh.timer);
+    this.refresh = 'disposed';
   }
 
   async handleRename(file: TAbstractFile, oldPath: string): Promise<void> {
@@ -79,10 +78,11 @@ export class VaultContentEvents {
   }
 
   private scheduleRefresh(): void {
-    if (this.disposed || this.refreshTimer !== undefined) return;
-    this.refreshTimer = window.setTimeout(() => {
-      this.refreshTimer = undefined;
-      if (!this.disposed) this.deps.notifyConversationListChanged();
+    if (this.refresh !== 'idle') return;
+    const timer = window.setTimeout(() => {
+      this.refresh = 'idle';
+      this.deps.notifyConversationListChanged();
     }, VAULT_REFRESH_DELAY_MS);
+    this.refresh = { timer };
   }
 }

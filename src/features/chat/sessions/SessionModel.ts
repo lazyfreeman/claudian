@@ -5,7 +5,7 @@ import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceReg
 import type { TitleGenerationService } from '@/core/providers/types';
 import type { ChatMessage, SubagentInfo, ToolCallInfo } from '@/core/types';
 import { type BackgroundTaskList, projectBackgroundTasks } from '@/features/chat/background-tasks/ChatBackgroundTask';
-import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import type { ChatSessionHost } from '@/features/chat/ChatSessionHost';
 import type { ComposerDraftController } from '@/features/chat/composer/ComposerDraftController';
 import type { ComposerPromptSuggestion } from '@/features/chat/composer/ComposerPromptSuggestion';
 import { SessionComposer } from '@/features/chat/composer/SessionComposer';
@@ -23,7 +23,7 @@ import { pickWelcomeGreeting } from '@/features/chat/rendering/WelcomeRenderer';
 import type { ChatSessionRuntime } from '@/features/chat/sessions/ChatSessionRuntime';
 import { SessionEvents } from '@/features/chat/sessions/SessionEvents';
 import { createConversationExecutionBinding } from '@/features/chat/sessions/sessionExecution';
-import { captureLatestCompletedForkSource, isForkPointCurrent } from '@/features/chat/sessions/SessionForkSource';
+import { captureLatestCompletedForkSource } from '@/features/chat/sessions/SessionForkSource';
 import { requireSessionProviderId } from '@/features/chat/sessions/sessionProvider';
 import { getSessionSelectedModel, getSessionSettingsSnapshot, updateSessionProviderSettings } from '@/features/chat/sessions/sessionSettings';
 import { SideChatController, type SideChatControllerPresentation } from '@/features/chat/side-chat/SideChatController';
@@ -32,6 +32,7 @@ import type { TabReviewOutcome } from '@/features/chat/state/types';
 import { SessionTranscript } from '@/features/chat/turns/SessionTranscript';
 import { StreamController } from '@/features/chat/turns/StreamController';
 import { notifyTurnCompleted } from '@/features/chat/turns/systemNotifications';
+import { scheduleAnimationFrame, type ScheduledAnimationFrame } from '@/features/chat/utils/animationFrame';
 import type { ComposerInputElement } from '@/shared/composer-dropdown/types';
 import { getVaultPath } from '@/utils/path';
 
@@ -72,14 +73,15 @@ export class SessionModel {
   readonly transcript: SessionTranscript;
   readonly events: SessionEvents;
   private presentation: SessionPresentation | null = null;
-  private hydration: Promise<void> | null = null;
   private readonly titleWork = new Set<Promise<void>>();
   private readonly recovery: AsyncSubagentHistoryRecovery;
-  #hydrationState: 'idle' | 'loading' | 'ready' | 'failed';
+  #hydration:
+    | { phase: 'idle' | 'ready' | 'failed' }
+    | { phase: 'loading' | 'publishing'; promise: Promise<void> };
 
-  constructor(readonly session: ChatSessionRuntime, private readonly plugin: ChatFeatureHost) {
+  constructor(readonly session: ChatSessionRuntime, private readonly plugin: ChatSessionHost) {
     const getRenderer = () => this.transcript?.renderer ?? null;
-    this.#hydrationState = session.conversationId ? 'idle' : 'ready';
+    this.#hydration = { phase: session.conversationId ? 'idle' : 'ready' };
     this.state = new ChatState({
       onStreamingStateChanged: streaming => {
         if (streaming) this.presentation?.suggestions.beginTurn();
@@ -166,7 +168,11 @@ export class SessionModel {
       getSelectedModel: () => getSessionSelectedModel(session, plugin),
       isClosing: () => session.isDisposed,
       isConversationHydrated: () => this.hydrationState === 'ready',
-      onConversationHydrated: () => { this.#hydrationState = 'ready'; },
+      onConversationHydrated: () => {
+        // The transcript is writable before loadActive finishes notifying its observers.
+        if ('promise' in this.#hydration) this.#hydration.phase = 'publishing';
+        else this.#hydration = { phase: 'ready' };
+      },
       onPersistenceChanged: () => session.notifyChanged(),
       onBranchPreviewCancelled: () => this.publish('work'),
       // Presentation-only: the seed is no session status, so only the attached composer hears it.
@@ -297,9 +303,12 @@ export class SessionModel {
     return this.#agents.agents;
   }
 
-  /** Admitted input and async subagents keep the session working without a foreground turn. */
   get hasPendingWork(): boolean {
-    return this.subagentManager.hasActiveAsyncSubagents() || this.inputController.hasUnsettledMainWork || !!this.state.queuedMessage;
+    return this.subagentManager.hasActiveAsyncSubagents() || this.inputController.hasUnsettledMainWork;
+  }
+
+  get hasQueuedInput(): boolean {
+    return !!this.inputController.queue.message;
   }
 
   get hasPendingInteraction(): boolean {
@@ -322,7 +331,7 @@ export class SessionModel {
 
   /** Nothing but the presentation depends on the loaded history, so it can be read again in place. */
   get canRefreshHistory(): boolean {
-    return !this.hydration && this.titleWork.size === 0 && !this.recovery.hasPendingWork
+    return !('promise' in this.#hydration) && this.titleWork.size === 0 && !this.recovery.hasPendingWork
       && !this.conversationController.hasPendingPersistence && !this.conversationController.hasBranchDraft
       && (!this.composer.hasRecovery || !this.session.conversationId);
   }
@@ -339,7 +348,7 @@ export class SessionModel {
     this.publish('work');
     try {
       if (!await reload()) return;
-      if (this.#hydrationState === 'ready') this.#hydrationState = 'idle';
+      if (this.#hydration.phase === 'ready') this.#hydration = { phase: 'idle' };
       this.historyRefresh = 'reloading';
       await this.hydrate().catch(() => undefined);
     } finally {
@@ -397,13 +406,43 @@ export class SessionModel {
           enabled: true,
         });
       }
-      if (this.presentation?.isVisible()) return;
+      if (this.presentation?.isVisible()) {
+        if (outcome === 'completed') this.scheduleReplyRead();
+        return;
+      }
       attention.markReviewRequired(outcome);
     };
   }
 
   acknowledgeReviewIfVisible(): void {
     if (this.presentation?.isVisible()) this.session.attention.acknowledgeReview();
+  }
+
+  #readFrame?: ScheduledAnimationFrame;
+
+  /** A queued tab switch can hide a newly loaded reply before the browser draws it. */
+  scheduleReplyRead(): void {
+    const { conversationId, providerId } = this.session;
+    if (!conversationId || !providerId || !this.presentation) return;
+    const services = ProviderWorkspaceRegistry.getIfInitialized(providerId);
+    if (!services?.markReplyRead) return;
+
+    // Never fall back to an earlier checkpoint when the displayed tail has no confirmed completion.
+    const reply = this.state.lastMessage;
+    if (reply?.role !== 'assistant' || reply.completedAt === undefined || !reply.assistantMessageId) return;
+    const checkpoint = reply.assistantMessageId;
+    this.#readFrame?.cancel();
+    this.#readFrame = scheduleAnimationFrame(() => {
+      this.#readFrame = undefined;
+      if (!this.presentation?.isVisible() || this.#hydration.phase !== 'ready' || this.historyRefresh
+        || this.state.isRewinding || this.conversationController.hasBranchDraft
+        || this.state.lastMessage?.assistantMessageId !== checkpoint) return;
+
+      const binding = this.plugin.getConversationMetadata(conversationId);
+      if (binding?.providerId !== providerId) return;
+      const { sessionId, providerState, resumeAtMessageId } = binding;
+      void services.markReplyRead?.({ sessionId, providerState, resumeAtMessageId }, checkpoint).catch(() => undefined);
+    }, this.presentation.messagesEl.ownerDocument.defaultView);
   }
 
   attach(presentation: SessionPresentation): void {
@@ -426,6 +465,8 @@ export class SessionModel {
 
   detach(expected?: SessionPresentation): void {
     if (expected && this.presentation !== expected) return;
+    this.#readFrame?.cancel();
+    this.#readFrame = undefined;
     // A branch preview exists only in the presentation showing it; reattachment renders the full transcript.
     if (this.presentation) this.conversationController.cancelBranchDraft({ render: false });
     this.session.sideChat.detachPresentation();
@@ -438,25 +479,26 @@ export class SessionModel {
 
   /** Whether the shown transcript is loaded; only this model's loads and conversation changes move it. */
   get hydrationState(): 'idle' | 'loading' | 'ready' | 'failed' {
-    return this.#hydrationState;
+    return this.#hydration.phase === 'publishing' ? 'ready' : this.#hydration.phase;
   }
 
   async hydrate(): Promise<void> {
-    if (this.#hydrationState === 'ready') return;
-    if (this.hydration) return this.hydration;
-    this.#hydrationState = 'loading';
-    this.hydration = this.conversationController.loadActive()
-      .then(() => {
-        this.#hydrationState = 'ready';
-        if (this.historyRefresh === 'reloading') {
-          this.historyRefresh = null;
-          this.publish('work');
-        }
-        this.session.notifyHydrated();
-      })
-      .catch(error => { this.#hydrationState = 'failed'; throw error; })
-      .finally(() => { this.hydration = null; });
-    return this.hydration;
+    if (this.hydrationState === 'ready') return;
+    if ('promise' in this.#hydration) return this.#hydration.promise;
+    const promise = this.conversationController.loadActive().then(() => {
+      if ('promise' in this.#hydration) this.#hydration.phase = 'publishing';
+      if (this.historyRefresh === 'reloading') {
+        this.historyRefresh = null;
+        this.publish('work');
+      }
+      this.session.notifyHydrated();
+      this.#hydration = { phase: 'ready' };
+    }).catch(error => {
+      this.#hydration = { phase: 'failed' };
+      throw error;
+    });
+    this.#hydration = { phase: 'loading', promise };
+    return promise;
   }
 
   async ensureExecutionInitialized(): Promise<boolean> {
@@ -464,7 +506,7 @@ export class SessionModel {
     if (coordinator.state === 'idle' || coordinator.state === 'active') return true;
     try {
       const providerId = requireSessionProviderId(this.session, this.plugin);
-      await ProviderWorkspaceRegistry.ensureInitialized(this.plugin.providerHost, providerId, 'session-execution');
+      await ProviderWorkspaceRegistry.ensureInitialized(this.plugin.providerHost, providerId);
       if (this.session.isDisposed) return false;
       const conversation = this.session.conversationId ? await this.plugin.getReconciledConversation(this.session.conversationId) : null;
       if (this.session.isDisposed) return false;
@@ -500,7 +542,7 @@ export function createSessionMessageId(): string {
 }
 
 /** Kept outside the evictable main model so a completed child and its source remain available. */
-export function createSessionSideChat(session: ChatSessionRuntime, plugin: ChatFeatureHost): SideChatController {
+export function createSessionSideChat(session: ChatSessionRuntime, plugin: ChatSessionHost): SideChatController {
   return new SideChatController({
     plugin,
     // Drafts belong to the attached view; only unsent recovery may need a model to retain it.
@@ -515,7 +557,6 @@ export function createSessionSideChat(session: ChatSessionRuntime, plugin: ChatF
       get providerId() { return session.providerId; },
       get isLive() { return !session.isDisposed; },
       getSettings: () => getSessionSettingsSnapshot(session, plugin),
-      isForkPointCurrent: messageId => isForkPointCurrent(session, plugin, messageId),
       captureForkSource: async () => {
         const capture = (model: SessionModel) => captureLatestCompletedForkSource({
           get conversationId() { return session.conversationId; },

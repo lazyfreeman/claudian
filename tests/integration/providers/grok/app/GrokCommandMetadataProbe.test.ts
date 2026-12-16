@@ -1,3 +1,6 @@
+import { setImmediate as nextTask } from 'node:timers/promises';
+
+import { deferred } from '@test/helpers/async';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import { GrokCommandMetadataProbe } from '@/providers/grok/app/GrokCommandMetadataProbe';
@@ -7,21 +10,8 @@ import type {
   GrokExecutionNativeFactory,
 } from '@/providers/grok/execution/GrokExecutionBackend';
 
-class Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve!: (value: T) => void;
-  reject!: (reason: unknown) => void;
-
-  constructor() {
-    this.promise = new Promise<T>((resolve, reject) => {
-      this.resolve = resolve;
-      this.reject = reject;
-    });
-  }
-}
-
 class FakeMetadataNative implements GrokExecutionNativeConnection {
-  readonly listStarted = new Deferred<void>();
+  readonly listStarted = deferred<void>();
   shutdownCalls = 0;
 
   constructor(
@@ -64,8 +54,26 @@ class FakeMetadataNative implements GrokExecutionNativeConnection {
 }
 
 describe('GrokCommandMetadataProbe', () => {
+  it('rechecks availability when another transition starts as a waiter resumes', async () => {
+    const { host } = await createProviderHostFixture({
+      overrides: { workingDirectory: '/vault', getResolvedProviderCliPath: async () => '/configured/grok' },
+    });
+    const create = vi.fn(() => new FakeMetadataNative('fresh', false));
+    const probe = new GrokCommandMetadataProbe(host.getRuntimeHost('grok'), { create });
+    onTestFinished(() => probe.dispose());
+    probe.beginEnvironmentTransition();
+    const load = probe.load().catch(error => error);
+    probe.endEnvironmentTransition();
+    await new Promise<void>(resolve => queueMicrotask(() => { probe.beginEnvironmentTransition(); resolve(); }));
+    await probe.quiesceForEnvironmentChange();
+    expect(create).not.toHaveBeenCalled();
+    probe.endEnvironmentTransition();
+    expect(await load).toMatchObject([{ name: 'fresh' }]);
+    expect(create).toHaveBeenCalledOnce();
+  });
+
   it('registers a load before a synchronously started transition quiesces', async () => {
-    const cliResolution = new Deferred<string | null>();
+    const cliResolution = deferred<string | null>();
     const nativeFactory: GrokExecutionNativeFactory = {
       create: vi.fn(() => new FakeMetadataNative('stale', false)),
     };
@@ -78,9 +86,8 @@ describe('GrokCommandMetadataProbe', () => {
     const quiescence = probe.quiesceForEnvironmentChange().then(() => {
       quiesced = true;
     });
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    // Keep CLI resolution pending across the task boundary so an early drain is observable.
+    await nextTask();
 
     expect(quiesced).toBe(false);
     cliResolution.resolve('/configured/grok');

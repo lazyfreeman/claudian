@@ -61,24 +61,48 @@ async function mountListAgents(ctx) {
   if (listAgents) ctx.plugin(listAgents);
 }
 
-// Each agent reaches tools directly ('native') or only through run_code programs ('both'). dsh 0.2.1 declares that with
-// tools.presentAs(); 0.2.2 mounts a scoped executor plugin, and 0.2.3-alpha.3 uses a registry plugin. Auxiliary agents stay direct with
-// their fixed allow list; chat agents follow Claudian's live code-mode preference, read only between turns.
+// The first step captures tools immediately after running status, before a new registry plugin can
+// activate. Mount roots synchronously. Older releases use scoped executors or presentAs().
+async function loadToolPresenter(ctx, allow) {
+  if (typeof ctx.tools.presentAs === 'function') return scope => mode => scope.tools.presentAs(mode);
+  const registry = typeof ctx.tools.setRoot === 'function';
+  const prefix = registry ? '@deepseek-ai/dsh-tool-registry-' : '@deepseek-ai/dsh-tool-executor-';
+  const [native, ptc] = await Promise.all(['native', 'ptc'].map(name => ctx.loader.import(prefix + name)));
+  if (!registry) return scope => mode => scope.plugin(mode === 'native' ? native : ptc).dispose;
+  // restrict() masks inherited tools only. On registry-based releases, Computer Use registers directly on each agent.
+  // Apply the same auxiliary policy to the root used for both model declarations and dispatch.
+  const DirectTools = allow === undefined ? native.NativeToolRegistry : class extends native.NativeToolRegistry {
+    get(name, scope) { return allow.includes(name) ? super.get(name, scope) : undefined; }
+    getAll(scope) { return super.getAll(scope).filter(tool => allow.includes(tool.name)); }
+  };
+  return scope => {
+    // PTC listeners live on the agent scope, so remount the same registry on each return to code mode.
+    let code;
+    return mode => {
+      if (mode === 'native') return scope.tools.setRoot(new DirectTools());
+      code ??= new ptc.PtcToolRegistry(scope, { name: 'run_code', host: 'bound' });
+      return code.mountRoot();
+    };
+  };
+}
+
 async function presentTools(ctx, config) {
-  let executors;
-  if (typeof ctx.tools.presentAs !== 'function') {
-    const pluginKind = typeof ctx.tools.setRoot === 'function' ? 'registry' : 'executor';
-    const [native, ptc] = await Promise.all(['native', 'ptc'].map(name => ctx.loader.import('@deepseek-ai/dsh-tool-' + pluginKind + '-' + name)));
-    executors = { native, both: ptc };
-  }
+  const createPresenter = await loadToolPresenter(ctx, config.allow);
   const declared = new WeakMap();
   const present = (agent, mode) => {
     const current = declared.get(agent);
     if (current?.mode === mode) return;
+    const mount = current?.mount ?? createPresenter(agent.ctx);
     current?.dispose();
-    declared.set(agent, { mode, dispose: executors ? agent.ctx.plugin(executors[mode]).dispose : agent.ctx.tools.presentAs(mode) });
+    declared.set(agent, { mode, mount, dispose: mount(mode) });
   };
   if (config.allow !== undefined) {
+    // Native registers Computer Use instructions separately from the tool, in the agent's own scope.
+    ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+      const prompt = await next();
+      prompt.sections = prompt.sections.filter(section => section.name !== 'computer-use:dsh-cua');
+      return prompt;
+    });
     ctx.on('agent/created', ({ agent }) => {
       present(agent, 'native');
       agent.ctx.tools.restrict({ allow: config.allow });
@@ -157,11 +181,10 @@ function callRelay(descriptor, body, signal) {
     const child = spawn(descriptor.command, descriptor.args, {
       env: { ...process.env, ...descriptor.env }, stdio: ['pipe', 'pipe', 'ignore'],
     });
-    let settled = false;
     let output = '';
     const finish = (error, result) => {
-      if (settled) return;
-      settled = true;
+      if (output === null) return;
+      output = null;
       signal.removeEventListener('abort', abort);
       // EOF cancels the relay's pending HTTP call. Keep stdin open until response, abort or exit.
       child.stdin.end();
@@ -173,6 +196,7 @@ function callRelay(descriptor, body, signal) {
     child.on('close', () => finish(new Error('WSL session tool relay exited without a response.')));
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {
+      if (output === null) return;
       output += chunk;
       const newline = output.indexOf('\n');
       if (newline < 0) return;
@@ -312,6 +336,8 @@ export function apply(ctx, config) {
       options?.signal?.throwIfAborted();
       if (memory.has(header.id)) throw new Error('Ephemeral session "' + header.id + '" already exists.');
       const entry = new MemoryEntry(structuredClone(header), options?.inheritedEventCount ?? 0);
+      // With parentSource, dsh treats the complete seed (including the end marker) as stored at creation.
+      if (options?.parentSource) entry.add(options.parentSource.events);
       memory.set(header.id, entry);
       return entry.writer = new MemoryHandle(entry, 'write');
     },

@@ -82,9 +82,13 @@ export function buildTabRuntimeInputBindings(
   });
   options.registerCleanup('tab composer outside click binding', unbindOutsideClick);
 
-  // The transcript's follow owner interprets navigation; geometry-only scroll events cannot override it.
-  ui.navigationSidebar.setOnScrollIntent(intent => runtimeRef.current()?.renderer.follow.setNavigationIntent(intent));
+  // Apply the reader's intent before smooth navigation starts moving the viewport.
+  ui.navigationSidebar.setOnNavigate(destination => {
+    const follow = runtimeRef.current()?.renderer.follow;
+    if (destination === 'bottom') follow?.resumeAtBottom();
+    else follow?.pause();
+  });
   options.registerCleanup('tab scroll navigation binding', () => {
-    ui.navigationSidebar.setOnScrollIntent(null);
+    ui.navigationSidebar.setOnNavigate(null);
   });
 }

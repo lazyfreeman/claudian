@@ -1,4 +1,4 @@
-import { findSettledBlockBoundary, transformMarkdownSegments } from '@/utils/markdownSegments';
+import { blankCode, findSettledBlockBoundary, transformMarkdownSegments } from '@/utils/markdownSegments';
 
 it.each([
   { preserveLiterals: false, expected: 'new [new](same.md) ![new](same.png) $new$\n\n$$\nnew\n$$\n' },
@@ -24,6 +24,18 @@ it('leaves the line after an empty indented code block to the inline pass', () =
   expect(transformMarkdownSegments('>     \n`a', { text: value => value.toUpperCase() })).toBe('>     \n`A');
 });
 
+describe('blankCode', () => {
+  it('blanks fenced, indented and inline code but keeps prose and line structure', () => {
+    const markdown = 'See [^1] and `[^x]`.\n\n```js\nconst a = [b];\n```\n\n    [c]: d\n\n[e]: f\n';
+    const blanked = blankCode(markdown);
+    expect(blanked).toHaveLength(markdown.length);
+    expect(blanked.split('\n').length).toBe(markdown.split('\n').length);
+    expect(blanked).toContain('See [^1] and ');
+    expect(blanked).toContain('[e]: f');
+    expect(blanked).not.toMatch(/\[\^x|\[b\]|\[c\]/);
+  });
+});
+
 describe('findSettledBlockBoundary', () => {
   // `|` marks the expected boundary; it is removed from the source.
   it.each([
@@ -44,6 +56,9 @@ describe('findSettledBlockBoundary', () => {
     ['past math delimiters inside a fence nested in a list', '- run:\n  ```sh\n  echo $$\n  ```\n\n|$$\na\n\nb\n'],
     ['past escaped math delimiters', 'cost \\$$ here\n\n|next\n'],
     ['nothing inside an open comment', '|%%\nhidden\n\nstill\n'],
+    ['after a comment containing a literal math opener', '%% examples: $$ or \\[ %%\n\n|next\n'],
+    ['after display math containing a comment marker', '$$\n100%%\n$$\n\n|next\n'],
+    ['with an open comment after closed math on the same line', '|$$x$$ %% a\n\nb\n'],
     ['nothing inside an unclosed HTML block', 'a\n\n|<pre>\n\nx\n'],
     ['indented code continued across blank lines', '    one\n\n    two\n\n|next\n'],
     ['nothing before a lazy blockquote continuation', '|> quote\nlazy\n'],

@@ -35,8 +35,8 @@ it('defers hidden side-chat Markdown, catches up when visible, and releases view
     visible(false);
     harness.backend.latest.emitText('Hidden output');
     await waitFor(() => expect(runtime.state.lastMessage?.content).toBe('Hidden output'));
-    // Longer than the initial render frame: a hidden snapshot must not reach MarkdownRenderer.
-    await new Promise(resolve => setTimeout(resolve, 200));
+    // Let the initial render frame run while the viewport is hidden.
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
     expect(renderedMarkdown()).toEqual([]);
     expect(harness.controller.destination).toBe('main');
 
@@ -57,8 +57,8 @@ it('defers hidden side-chat Markdown, catches up when visible, and releases view
   }
 });
 
-it('follows a streaming side-chat reply at the bottom and stops following once the reader scrolls up', async () => {
-  const harness = await createHarness({ settings: { enableAutoScroll: true } });
+it.each(['prompt', 'always'] as const)('follows side-chat replies and respects manual pauses in %s mode', async mode => {
+  const harness = await createHarness({ settings: { autoScrollMode: mode } });
   const { started } = await startSideChat(harness);
   harness.backend.latest.establishChild('side-session');
   const runtime = harness.controller.runtime!;
@@ -68,23 +68,43 @@ it('follows a streaming side-chat reply at the bottom and stops following once t
   const streamed = async (text: string) => {
     harness.backend.latest.emitText(text);
     await waitFor(() => expect(vi.mocked(MarkdownRenderer.render).mock.calls.some(([, markdown]) => markdown.includes(text.trim()))).toBe(true));
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
     geometry.layout();
   };
 
   await streamed('First part of a reply long enough to overflow the side chat.');
-  await waitFor(() => expect(messagesEl.scrollTop).toBe(geometry.bottom()));
   expect(geometry.bottom()).toBeGreaterThan(0);
+  expect(messagesEl.scrollTop).toBe(mode === 'always' ? geometry.bottom() : 0);
+
+  harness.backend.latest.complete();
+  await started;
+  const second = runtime.submit({ content: 'Explore C' });
+  await waitFor(() => expect(harness.backend.latest.requests).toHaveLength(2));
+  const revealed = messagesEl.scrollTop;
+  await streamed('Short');
+  expect(messagesEl.scrollTop).toBeGreaterThan(revealed);
+  expect(messagesEl.scrollTop).toBe(geometry.bottom());
 
   fireEvent.wheel(messagesEl, { deltaY: -100 });
   messagesEl.scrollTop = 0;
   fireEvent.scroll(messagesEl);
   await streamed(' A second part the reader has not reached yet.');
-  // Longer than a follow frame: a paused reader must not be moved by it.
-  await new Promise(resolve => setTimeout(resolve, 50));
+  // A follow frame must not move a paused reader.
+  await new Promise(resolve => window.requestAnimationFrame(resolve));
   expect(within(messagesEl).getByText(runtime.state.lastMessage!.content)).toBeTruthy();
   expect(messagesEl.scrollTop).toBe(0);
 
   harness.backend.latest.complete();
-  await started;
+  await second;
+
+  const answered = runtime.submit({ content: 'Inline answer', displayContent: '' });
+  await waitFor(() => expect(harness.backend.latest.requests).toHaveLength(3));
+  expect(messagesEl.scrollTop).toBe(geometry.bottom());
+  await streamed('The answer to the inline question fills more than the visible area.');
+  const reply = within(messagesEl).getByText(runtime.state.lastMessage!.content).closest('[data-role="assistant"]')!;
+  const replyStart = messagesEl.scrollTop + reply.getBoundingClientRect().top;
+  expect(geometry.bottom()).toBeGreaterThan(replyStart);
+  expect(messagesEl.scrollTop).toBe(mode === 'always' ? geometry.bottom() : replyStart);
+  harness.backend.latest.complete();
+  await answered;
 });

@@ -10,6 +10,12 @@ const RPC_TIMEOUT_MS = 30_000;
 
 type StreamListener = { value: (value: unknown) => void; error: (error: Error) => void };
 
+interface EventConnection {
+  readonly socket: WebSocket;
+  readonly streams: Map<string, StreamListener>;
+  handshake: { phase: 'connecting' } | { phase: 'ready'; clientId: string };
+}
+
 /** Unary native reads; cold readers and live clients both satisfy it. */
 export type DeepSeekReader = Pick<DeepSeekRemoteClient, 'call'>;
 
@@ -19,17 +25,18 @@ export class DeepSeekRemoteError extends Error {
 
 /** Authenticated native Typert HTTP and mux transport; never owns an Agent or retries input. */
 export class DeepSeekRemoteClient {
-  private socket?: WebSocket;
+  // HTTP calls share the client lifetime but survive event socket replacement.
+  #connection?: EventConnection;
   private readonly lifetime = new AbortController();
-  private readonly streams = new Map<string, StreamListener>();
   private readonly disconnectListeners = new Set<(error: Error) => void>();
   private readonly eventListeners = new Set<(event: unknown) => void>();
-  private generation = 0;
-  private nativeClientId = '';
 
   private constructor(private readonly origin: string, private readonly cookie: string) {}
 
-  get clientId(): string { return this.nativeClientId; }
+  get clientId(): string {
+    const handshake = this.#connection?.handshake;
+    return handshake?.phase === 'ready' ? handshake.clientId : '';
+  }
 
   static async open(launchURL: string, signal?: AbortSignal): Promise<DeepSeekRemoteClient> {
     const url = validateLaunchURL(launchURL);
@@ -57,6 +64,8 @@ export class DeepSeekRemoteClient {
     const response = await requestHTTP(new URL(`/api/${method}`, this.origin), 'POST', {
       Cookie: this.cookie, 'Content-Type': 'application/json',
     }, JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }), signal, options.timeoutMs);
+    // dsh 0.3 moved the catalog out of session. Only a missing route warrants a legacy read.
+    if (method === 'models/catalog' && response.status === 404) return this.call('session/modelCatalog', args, options);
     if (response.status !== 200) throw new DeepSeekRemoteError(`DeepSeek RPC failed (HTTP ${response.status}).`);
     let frame: unknown;
     try { frame = JSON.parse(response.body); } catch { throw new DeepSeekRemoteError('Malformed DeepSeek RPC response.'); }
@@ -70,13 +79,12 @@ export class DeepSeekRemoteClient {
   /** Reconnecting creates a new client generation; owners reacquire all native baselines. The Host serializes reconnects. */
   async connect(signal?: AbortSignal): Promise<void> {
     this.assertLive();
-    const generation = ++this.generation;
-    // A superseded socket may still be open, holding native subscriptions; its streams belong to the old generation.
-    this.socket?.terminate(); this.streams.clear();
+    this.#disconnect();
     const socket = new WebSocket(`${this.origin.replace('http:', 'ws:')}/api/remote.mux`, {
       headers: { Cookie: this.cookie }, maxPayload: MAX_RESPONSE_BYTES,
     });
-    this.socket = socket;
+    const connection: EventConnection = { socket, streams: new Map(), handshake: { phase: 'connecting' } };
+    this.#connection = connection;
     const pending = new Promise<void>((resolve, reject) => {
       const abortSignal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
       let settled = false;
@@ -90,32 +98,32 @@ export class DeepSeekRemoteClient {
       const fail = (error: Error): void => { finish(error); socket.terminate(); };
       abortSignal.addEventListener('abort', abort, { once: true });
       socket.on('open', () => {
-        if (abortSignal.aborted || generation !== this.generation) { abort(); return; }
+        if (abortSignal.aborted || this.#connection !== connection) { abort(); return; }
         this.subscribe('$events', {}, value => {
           if (!isRecord(value)) throw new DeepSeekRemoteError('Malformed DeepSeek event.');
           if (value.type === 'ready') {
             if (typeof value.clientId !== 'string' || !value.clientId) throw new DeepSeekRemoteError('DeepSeek event readiness lacks client identity.');
-            this.nativeClientId = value.clientId;
+            connection.handshake = { phase: 'ready', clientId: value.clientId };
             finish();
           } else for (const listener of this.eventListeners) listener(value);
         }, fail);
       });
       socket.on('message', bytes => {
-        if (generation !== this.generation || this.lifetime.signal.aborted) return;
+        if (this.#connection !== connection || this.lifetime.signal.aborted) return;
         try {
           const frame: unknown = JSON.parse((Array.isArray(bytes) ? Buffer.concat(bytes) : Buffer.from(bytes as ArrayBuffer)).toString('utf8'));
           if (!isRecord(frame) || typeof frame.streamId !== 'string') throw new DeepSeekRemoteError('Malformed DeepSeek stream frame.');
-          const listener = this.streams.get(frame.streamId);
+          const listener = connection.streams.get(frame.streamId);
           if (!listener) return;
           if (frame.type === 'item') {
             try { listener.value(frame.value); } catch (error) {
               // A subscriber rejecting its own frame ends only that stream; siblings keep the shared mux.
-              this.streams.delete(frame.streamId);
+              connection.streams.delete(frame.streamId);
               socket.send(JSON.stringify({ type: 'cancel', streamId: frame.streamId }));
               listener.error(error instanceof Error ? error : new DeepSeekRemoteError('Malformed DeepSeek stream.'));
             }
           } else if (frame.type === 'error' || frame.type === 'end') {
-            this.streams.delete(frame.streamId);
+            connection.streams.delete(frame.streamId);
             const error = frame.type === 'error' ? this.remoteError(frame.error) : new DeepSeekRemoteError('DeepSeek stream ended.');
             listener.error(error);
           } else throw new DeepSeekRemoteError('Unknown DeepSeek stream frame.');
@@ -125,8 +133,8 @@ export class DeepSeekRemoteClient {
       socket.on('close', () => {
         const error = new DeepSeekRemoteError('DeepSeek event connection closed.');
         finish(error);
-        if (generation !== this.generation || this.lifetime.signal.aborted) return;
-        this.nativeClientId = ''; this.streams.clear();
+        if (this.#connection !== connection || this.lifetime.signal.aborted) return;
+        this.#connection = undefined; connection.streams.clear();
         for (const listener of this.disconnectListeners) listener(error);
       });
       if (abortSignal.aborted) abort();
@@ -136,13 +144,14 @@ export class DeepSeekRemoteClient {
 
   subscribe(endpoint: string, args: Record<string, unknown>, value: (value: unknown) => void, error: (error: Error) => void): () => void {
     this.assertLive();
-    if (this.socket?.readyState !== WebSocket.OPEN) throw new DeepSeekRemoteError('DeepSeek event connection is unavailable.');
+    const connection = this.#connection;
+    if (connection?.socket.readyState !== WebSocket.OPEN) throw new DeepSeekRemoteError('DeepSeek event connection is unavailable.');
     const streamId = randomUUID();
-    this.streams.set(streamId, { value, error });
-    this.socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }));
+    connection.streams.set(streamId, { value, error });
+    connection.socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }));
     return () => {
-      if (!this.streams.delete(streamId)) return;
-      if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: 'cancel', streamId }));
+      if (!connection.streams.delete(streamId)) return;
+      if (connection.socket.readyState === WebSocket.OPEN) connection.socket.send(JSON.stringify({ type: 'cancel', streamId }));
     };
   }
 
@@ -158,8 +167,17 @@ export class DeepSeekRemoteClient {
 
   dispose(): void {
     if (this.lifetime.signal.aborted) return;
-    this.lifetime.abort(); ++this.generation;
-    this.socket?.terminate(); this.streams.clear(); this.eventListeners.clear(); this.disconnectListeners.clear();
+    this.lifetime.abort();
+    this.#disconnect();
+    this.eventListeners.clear();
+    this.disconnectListeners.clear();
+  }
+
+  #disconnect(): void {
+    const connection = this.#connection;
+    this.#connection = undefined;
+    connection?.streams.clear();
+    connection?.socket.terminate();
   }
 
   private assertLive(): void {

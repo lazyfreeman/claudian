@@ -27,6 +27,41 @@
     "selectAvailableModel": "Wähle vor dem Senden ein verfügbares Modell aus.",
     "reloadingHistory": "Dieser Chat wurde außerhalb von Claudian geändert und wird neu geladen. Sende erneut, sobald das Laden abgeschlossen ist.",
     "changedOutsideWithBackgroundTask": "Dieser Chat wurde außerhalb von Claudian fortgesetzt, während eine Hintergrundaufgabe aus der früheren Sitzung noch läuft. Stoppe die Aufgabe oder warte, bis sie abgeschlossen ist, und sende dann erneut.",
+    "lineage": {
+      "created": "Erstellt",
+      "lastActive": "Zuletzt aktiv",
+      "startedBy": "Gestartet von",
+      "forkedFrom": "Abgezweigt von",
+      "started": "Gestartet",
+      "forked": "Abgezweigt",
+      "openParent": "Übergeordnete Sitzung öffnen",
+      "agentSessions": {
+        "one": "{count} Agentensitzung",
+        "few": "{count} Agentensitzungen",
+        "other": "{count} Agentensitzungen"
+      },
+      "sessions": {
+        "one": "{count} Sitzung",
+        "few": "{count} Sitzungen",
+        "other": "{count} Sitzungen"
+      },
+      "agents": {
+        "one": "{count} Agentensitzung",
+        "few": "{count} Agentensitzungen",
+        "other": "{count} Agentensitzungen"
+      },
+      "forks": {
+        "one": "{count} Abzweigung",
+        "few": "{count} Abzweigungen",
+        "other": "{count} Abzweigungen"
+      }
+    },
+    "titleGeneration": {
+      "generate": "Titel generieren",
+      "regenerate": "Titel erneut generieren",
+      "pending": "Titel wird generiert…",
+      "failed": "Titel konnte nicht generiert werden."
+    },
     "selectAvailableTitleModel": "Wähle in den Claudian-Einstellungen ein verfügbares Titelmodell aus.",
     "rewind": {
       "confirmMessage": "Zu diesem Punkt zurückspulen? Dateiänderungen nach dieser Nachricht können überschrieben oder entfernt werden. Dies kann nicht rückgängig gemacht werden.",
@@ -63,13 +98,25 @@
       "failed": "Verzweigung fehlgeschlagen: {error}",
       "unavailableStreaming": "Verzweigung während des Streamings nicht möglich",
       "unavailableNoUuid": "Verzweigung nicht möglich: Nachrichtenkennungen fehlen",
-      "unavailableNotLatest": "Dieser Anbieter kann nur von der neuesten Antwort aus verzweigen",
       "errorCLIOutdated": "Aktualisiere {cli}, um Unterhaltungen zu verzweigen",
       "errorHistoryUnavailable": "Der native Verlauf ist nicht verfügbar",
       "errorInvalidFork": "Der Anbieter hat eine ungültige Verzweigung zurückgegeben",
       "errorMessageNotFound": "Nachricht nicht gefunden",
       "errorNoSession": "Keine Sitzungs-ID verfügbar",
       "errorNoActiveTab": "Kein aktiver Tab"
+    },
+    "branching": {
+      "previous": "Vorheriger Zweig",
+      "next": "Nächster Zweig",
+      "fromPrompt": "Von dieser Eingabe abzweigen",
+      "position": "Zweig {index} von {count}",
+      "busy": "Warte, bis die aktuelle Antwort abgeschlossen ist.",
+      "noPrevious": "Kein vorheriger Zweig.",
+      "noNext": "Kein nächster Zweig.",
+      "savedRequired": "Ein neuer Zweig ist verfügbar, sobald diese Eingabe gespeichert ist.",
+      "collapseSide": "Klappe den Seitenchat ein, bevor du den Konversationszweig wechselst.",
+      "clearDraft": "Speichere oder verwerfe deinen Entwurf, bevor du den Konversationszweig wechselst.",
+      "reconcileFailed": "Konversationszweig konnte nicht abgeglichen werden: {error}"
     },
     "quote": {
       "buttonLabel": "Zitieren"
@@ -81,6 +128,12 @@
     "mermaid": {
       "diagramAlt": "Mermaid-Diagramm",
       "showSource": "Diagrammquelltext anzeigen"
+    },
+    "widget": {
+      "generating": "Visualisierung wird erstellt…",
+      "frameTitle": "Interaktives Widget",
+      "showSource": "Widget-Quelltext anzeigen",
+      "scriptError": "Skriptfehler im Widget: {message}"
     },
     "backgroundTasks": {
       "title": "Hintergrundaufgaben",
@@ -198,6 +251,9 @@
     "showEarlierMessages": "Frühere Nachrichten anzeigen",
     "renderFailed": "Nachrichteninhalt konnte nicht angezeigt werden.",
     "interruptedHint": "· Was soll Claudian stattdessen tun?",
+    "sessionRuntime": {
+      "stateNotSaved": "Der Sitzungszustand konnte nicht gespeichert werden. Er bleibt im Arbeitsspeicher."
+    },
     "sessions": {
       "empty": "Keine Unterhaltungen",
       "noMatch": "Keine passenden Sitzungen",
@@ -220,7 +276,9 @@
       "missingPath": "Verknüpfter Inhalt: {path}. Inhalt fehlt",
       "noContent": "Kein verknüpfter Inhalt",
       "missingNotice": "Verknüpfter Inhalt fehlt: {path}",
-      "openFailed": "Verknüpfter Inhalt konnte nicht geöffnet werden: {error}"
+      "openFailed": "Verknüpfter Inhalt konnte nicht geöffnet werden: {error}",
+      "updatePathsFailed": "Pfade verknüpfter Inhalte konnten nicht aktualisiert werden",
+      "updatePinnedFailed": "Angeheftete verknüpfte Inhalte konnten nicht aktualisiert werden"
     },
     "selectedContext": {
       "line": "{count} Zeile ausgewählt",
@@ -303,6 +361,11 @@
       "agentCount": "{count} Agent",
       "agentCountPlural": "{count} Agents"
     },
+    "antigravityTurnFailed": "Antigravity konnte diese Anfrage nicht ausführen.",
+    "throughput": {
+      "reasoning": "{count} Reasoning-Token",
+      "firstOutput": "Erste Ausgabe nach {time}"
+    },
     "subagentUI": {
       "taskCompleted": "Hintergrundaufgabe abgeschlossen.",
       "taskStopped": "Hintergrundaufgabe gestoppt.",
@@ -347,7 +410,7 @@
       "current": "Berechtigungsmodus: {mode}",
       "changeFailed": "Berechtigungsmodus konnte nicht geändert werden",
       "antigravity": {
-        "autoDesc": "Befehle in der Sandbox und Änderungen genehmigen, teils auch außerhalb des Vaults; riskantere Zugriffe prüfen"
+        "autoDesc": "Sandbox-Befehle und Änderungen nach agy-Regeln automatisch genehmigen, teils auch außerhalb des Vaults. Riskantere Zugriffe prüfen"
       },
       "claude": {
         "autoDesc": "Claude entscheidet über Berechtigungen",
@@ -644,6 +707,7 @@
       "guidance": "Wähle in den Anbietereinstellungen ein aktiviertes Modell aus. Falls die Erkennung fehlgeschlagen ist, aktualisiere die Modellliste.",
       "model": "Modell",
       "empty": "Keine Modelle verfügbar. Prüfe die Anbietereinstellungen und aktualisiere die Modellliste, falls die Erkennung fehlgeschlagen ist.",
+      "changeModel": "Modell wechseln ({label})",
       "changeModelFailed": "Modell konnte nicht geändert werden",
       "defaultEffort": "Standard",
       "effortLabel": "Denkaufwand {label}",
@@ -655,6 +719,7 @@
       "speed": "Geschwindigkeit",
       "speedActive": "Geschwindigkeit {label}",
       "standard": "Standard",
+      "extraHigh": "Sehr hoch",
       "changeTierFailed": "Servicestufe konnte nicht geändert werden"
     },
     "navigation": {
@@ -834,7 +899,10 @@
       "providers": "Anbieter",
       "skills": "Skills"
     },
+    "saveFailed": "Die Einstellungen konnten nicht gespeichert werden.",
+    "refreshFailed": "Die Einstellungen wurden gespeichert, aber die Ansicht konnte nicht aktualisiert werden.",
     "providerSettings": {
+      "loading": "Einstellungen für {provider} werden geladen…",
       "unavailable": "Anbietereinstellungen sind nicht verfügbar.",
       "loadFailed": "Anbietereinstellungen konnten nicht geladen werden: {message}"
     },
@@ -904,6 +972,10 @@
       "desc": "Dateizugriff in den Modi „Approve for me“ und „Ask for approval“. „Nur lesen“ fragt vor jeder Änderung; „Full access“ ignoriert diese Einstellung."
     },
     "environment": "Umgebung",
+    "environmentReview": "Zuordnung der Umgebungsvariablen prüfen: {names}",
+    "environmentApplied": "Umgebungsvariablen angewendet.",
+    "environmentSaveFailed": "Umgebungsvariablen konnten nicht aktualisiert werden.",
+    "environmentRefreshFailed": "Umgebungsvariablen gespeichert, aber einige Bedienelemente konnten nicht aktualisiert werden.",
     "sharedEnvironment": {
       "name": "Gemeinsame Umgebung",
       "desc": "Anbieterunabhängige Laufzeitvariablen, die mit allen Anbietern geteilt werden. Verwende dies für PATH-, Proxy-, Zertifikats- und Temp-Variablen."
@@ -931,6 +1003,12 @@
         "update": "Aktualisieren",
         "cancel": "Abbrechen"
       },
+      "saved": "Umgebungsvorlage „{name}“ gespeichert",
+      "updated": "Umgebungsvorlage „{name}“ aktualisiert",
+      "deleted": "Umgebungsvorlage „{name}“ gelöscht",
+      "saveFailed": "Umgebungsvorlage konnte nicht gespeichert werden.",
+      "updateFailed": "Umgebungsvorlage konnte nicht aktualisiert werden.",
+      "refreshFailed": "Umgebungsvorlage gespeichert, aber die Einstellungen konnten nicht aktualisiert werden.",
       "insertFailed": "Snippet konnte nicht eingefügt werden",
       "deleteConfirm": "Umgebungs-Snippet „{name}“ löschen?",
       "deleteFailed": "Snippet konnte nicht gelöscht werden"
@@ -974,9 +1052,12 @@
       "left": "Links",
       "right": "Rechts"
     },
-    "enableAutoScroll": {
+    "autoScrollMode": {
       "name": "Automatisches Scrollen beim Streaming",
-      "desc": "Automatisch nach unten scrollen, während Claude Antworten streamt. Deaktivieren, um oben zu bleiben und von Anfang an zu lesen."
+      "desc": "Scrolle nach oben, um zu pausieren. Bei „Immer folgen“ wird das Scrollen fortgesetzt, sobald du wieder unten bist.",
+      "off": "Aus",
+      "prompt": "Letzte Eingabe sichtbar halten",
+      "always": "Immer folgen"
     },
     "enableFlavorTexts": {
       "name": "Verspielte Wartemeldungen",
@@ -985,6 +1066,10 @@
     "deferMathRenderingDuringStreaming": {
       "name": "Mathe-Rendering beim Streaming aufschieben",
       "desc": "Rohes LaTeX während des Streamings anzeigen und Formeln einmalig rendern, sobald der jeweilige Textblock abgeschlossen ist."
+    },
+    "enableWidgets": {
+      "name": "Interaktive Widgets",
+      "desc": "Antworten können Diagramme, Schaubilder und interaktive Erklärungen zeigen. Widgets laufen in einer Sandbox ohne Zugriff auf deinen Vault oder das Web, können WebRTC- oder DNS-Abfragen jedoch nicht vollständig blockieren. Deaktivieren, um Widget-Code als Code anzuzeigen."
     },
     "pluginRenderedFenceLanguages": {
       "name": "Von Plugins gerenderte Codeblock-Sprachen",
@@ -1039,7 +1124,7 @@
     },
     "modelPicker": {
       "name": "Sichtbare Modelle",
-      "desc": "Wähle aus, welche Modelle in der Chat-Auswahl verfügbar sind. Ziehe sie, um die Reihenfolge zu ändern; der Anbieter verwendet das erste derzeit nutzbare Modell als Standard. Wähle mindestens ein Modell aus, um diesen Anbieter zu verwenden.",
+      "desc": "Wähle mindestens ein Modell aus, um diesen Anbieter zu verwenden. Ziehe die Modelle, um ihre Reihenfolge in der Chat-Auswahl zu ändern. Neue Chats verwenden das zuletzt gewählte Modell, sofern es verfügbar ist. Andernfalls verwendet dieser Anbieter das erste verfügbare Modell.",
       "browse": "Modelle durchsuchen",
       "filterLabel": "{provider}-Modelle filtern",
       "searchPlaceholder": "Nach Modell, Anbieter oder ID filtern...",
@@ -1055,9 +1140,12 @@
       "available": "{count} verfügbar",
       "noneDiscovered": "Noch keine Modelle erkannt",
       "selected": "Ausgewählt ({count})",
+      "aliasSaveFailed": "Modellalias konnte nicht gespeichert werden. Bitte erneut versuchen.",
+      "selectionSaveFailed": "Modellauswahl konnte nicht gespeichert werden. Bitte erneut versuchen.",
+      "refreshFailed": "Gespeichert, aber einige Modelloptionen konnten nicht aktualisiert werden.",
+      "reconcileFailed": "Modelle für {provider} konnten nicht aktualisiert werden.",
       "clearAllLabel": "Alle ausgewählten {provider}-Modelle entfernen",
       "reorderLabel": "{model} neu anordnen; ziehen oder die Pfeiltasten nach oben und unten verwenden",
-      "default": "Standard",
       "unavailable": "Nicht verfügbar",
       "aliasLabel": "Alias (optional)",
       "removeLabel": "{model} entfernen",
@@ -1109,10 +1197,6 @@
         "concise": "Kurz",
         "detailed": "Ausführlich",
         "off": "Aus"
-      },
-      "ultraEffort": {
-        "name": "Ultra-Denkaufwand aktivieren",
-        "desc": "Ultra in der Auswahl für Codex-Modelle anzeigen, die es unterstützen. Ultra nutzt maximalen Denkaufwand mit automatischer Aufgabendelegation."
       },
       "environment": {
         "name": "Codex-Umgebung",
@@ -1274,17 +1358,22 @@
           "instructions": "Keine Anweisungen. Ergänze sie in der Datei und synchronisiere erneut.",
           "unreadable": "Das Frontmatter kann nicht gelesen werden. Korrigiere die Datei und synchronisiere erneut.",
           "sharedConflict": "Ein gemeinsamer Skill namens „{name}“ existiert bereits.",
-          "itemConflict": "Ein anderes Element heißt ebenfalls „{name}“."
+          "itemConflict": "Ein anderes Element heißt ebenfalls „{name}“.",
+          "linkChange": "Beim Verschieben des Skills können sich die Ziele dieser Links ändern ({paths}).",
+          "sharedUnavailable": "Der gemeinsame Skill „{name}“ konnte nicht gelesen werden. Wähle einen anderen Namen oder prüfe die Zugriffsrechte."
         },
         "options": {
           "fix": "Korrigieren",
           "replace": "Gemeinsamen Skill ersetzen",
           "discard": "Verwerfen (in den Papierkorb)",
-          "keep": "Als Befehl behalten"
+          "keep": "Als Befehl behalten",
+          "allowLinkChange": "Mit diesen Links verschieben"
         },
         "continue": "Weiter",
         "confirmTitle": ".claude/skills durch einen Link ersetzen?",
         "confirmBody": ".claude/skills wird durch einen Link auf .agents/skills ersetzt. Dies kann nicht rückgängig gemacht werden.",
+        "changed": "Der Vault hat sich seit der Vorschau geändert. Starte die Synchronisierung erneut.",
+        "restoreFailed": "{backup} konnte nicht nach {original} zurückverschoben werden. {error}",
         "repairBody": ".claude/skills wird durch einen Link auf .agents/skills ersetzt. Der Ordner, auf den er jetzt verweist, bleibt unverändert.",
         "linkBody": "Erstellt .claude/skills als Link auf .agents/skills, damit Claude Code die gemeinsamen Skills nutzt. Es werden keine Dateien verschoben.",
         "linkWithItemsBody": "Befehle werden zu Skills, dann wird .claude/skills als Link auf .agents/skills erstellt. Dies kann nicht rückgängig gemacht werden.",
@@ -1306,6 +1395,8 @@
         "name": "WSL-Distribution überschreiben",
         "desc": "Optionale erweiterte Überschreibung. Leer lassen, um die Distribution möglichst aus einem WSL-Workspace-Pfad abzuleiten, sonst wird die Standard-WSL-Distribution verwendet."
       },
+      "saveFailed": "Die Starteinstellungen konnten nicht gespeichert werden. Versuche es erneut.",
+      "refreshFailed": "Die Starteinstellungen wurden gespeichert, aber die Installation konnte nicht aktualisiert werden.",
       "wslWindowsPath": "Der WSL-Modus erwartet einen Linux-Befehl oder absoluten Linux-Pfad, keinen Windows-Programmpfad."
     },
     "notifyOnTurnComplete": {

@@ -7,6 +7,7 @@ import type { SideChatController } from '@/features/chat/side-chat/SideChatContr
 import { SessionAttention } from '@/features/chat/state/SessionAttention';
 import type { ResponseProgress } from '@/features/chat/state/types';
 import { type TurnCancelOptions, type TurnCancelReason, TurnCoordinator } from '@/features/chat/turns/TurnCoordinator';
+import { AsyncDisposal } from '@/utils/AsyncDisposal';
 
 export interface SessionIdentity {
   conversationId: string | null;
@@ -16,10 +17,18 @@ export interface SessionIdentity {
   draftSessionKey?: string;
 }
 
+type SessionBinding = { providerId: ProviderId | null } & (
+  | { phase: 'draft'; draftModel: string | null; claimConversation?: (id: string) => void }
+  | { phase: 'bound'; conversationId: string }
+);
+
 /** What outside observers hear from the session as it happens; nothing is retained. */
 export type SessionSignal =
   | { readonly type: 'progress'; readonly progress: ResponseProgress }
   | { readonly type: 'interaction'; readonly interactionId: string; readonly pending: boolean };
+
+/** Automatic replies arrive outside the foreground turn coordinator. The pool owns their completion events. */
+type RuntimeSignal = SessionSignal | { readonly type: 'automatic-reply' };
 
 let nextSessionKey = 0;
 
@@ -27,18 +36,18 @@ export class ChatSessionRuntime {
   /** Stable for the session's lifetime; how a held draft is reattached before it has a conversation. */
   readonly sessionKey = `session-${++nextSessionKey}`;
   readonly attention = new SessionAttention();
+  private binding: SessionBinding;
   private currentModel: SessionModel | null = null;
   private mailboxOwner: SessionMailbox | null = null;
   private childOwner: SideChatController | null = null;
-  private lifetime: 'open' | 'closing' | 'disposed' = 'open';
   private readonly listeners = new Set<() => void>();
   private readonly hydrationListeners = new Set<() => void>();
-  private readonly signalListeners = new Set<(signal: SessionSignal) => void>();
+  private readonly signalListeners = new Set<(signal: RuntimeSignal) => void>();
   private pendingBackgroundWork = 0;
   private readonly modelWork = new Set<Promise<unknown>>();
-  private disposal: Promise<void> | null = null;
+  private readonly disposal = new AsyncDisposal();
 
-  get isDisposed(): boolean { return this.lifetime !== 'open'; }
+  get isDisposed(): boolean { return this.disposal.started; }
   get peekModel(): SessionModel | null { return this.currentModel; }
   get model(): SessionModel {
     if (!this.currentModel) {
@@ -129,12 +138,12 @@ export class ChatSessionRuntime {
   }
 
   /** Listeners run synchronously for every streamed chunk and must stay cheap. */
-  subscribeSignals(listener: (signal: SessionSignal) => void): () => void {
+  subscribeSignals(listener: (signal: RuntimeSignal) => void): () => void {
     this.signalListeners.add(listener);
     return () => this.signalListeners.delete(listener);
   }
 
-  signal(signal: SessionSignal): void {
+  signal(signal: RuntimeSignal): void {
     for (const listener of this.signalListeners) listener(signal);
   }
 
@@ -145,6 +154,7 @@ export class ChatSessionRuntime {
   }
 
   /** Selections survive presentation changes and idle provider release. */
+  readonly effortReturnPoints = new Map<string, string>();
   readonly reasoningSelections = new Map<string, string>();
   readonly providerSelections = new Map<ProviderId, { permissionMode: string; serviceTier: string }>();
   /** The single owner of this session's foreground turn activity. */
@@ -153,10 +163,15 @@ export class ChatSessionRuntime {
   private identityRevisionValue = 0;
 
   constructor(
-    private readonly identity: SessionIdentity,
+    identity: SessionIdentity,
     private readonly coordinator: ChatExecutionCoordinator,
     private readonly createModel: (session: ChatSessionRuntime) => SessionModel,
+    claimConversation?: (id: string) => void,
   ) {
+    const { providerId, conversationId, draftModel } = identity;
+    this.binding = conversationId === null
+      ? { phase: 'draft', draftModel, providerId, claimConversation }
+      : { phase: 'bound', conversationId, providerId };
     let wasActive = false;
     this.turns.subscribe(() => {
       // Session work changes at admission and release; phases within a turn are presentation.
@@ -170,11 +185,11 @@ export class ChatSessionRuntime {
     });
   }
 
-  get providerId(): ProviderId | null { return this.identity.providerId; }
-  get conversationId(): string | null { return this.identity.conversationId; }
-  get draftModel(): string | null { return this.identity.draftModel; }
+  get providerId(): ProviderId | null { return this.binding.providerId; }
+  get conversationId(): string | null { return this.binding.phase === 'bound' ? this.binding.conversationId : null; }
+  get draftModel(): string | null { return this.binding.phase === 'draft' ? this.binding.draftModel : null; }
   get executionCoordinator(): ChatExecutionCoordinator { return this.coordinator; }
-  get acceptsIntents(): boolean { return this.lifetime === 'open'; }
+  get acceptsIntents(): boolean { return !this.disposal.started; }
   get identityRevision(): number { return this.identityRevisionValue; }
 
   /** Admission is open, execution is allowed, and no conversation transition is running. */
@@ -210,15 +225,22 @@ export class ChatSessionRuntime {
 
   /** Provider background turns, async subagents, or side chat work that outlives the foreground turn. */
   get hasBackgroundWork(): boolean {
-    return this.coordinator.hasBackgroundWork || !!this.currentModel?.hasPendingWork || !!this.childOwner?.isWorking;
+    return this.coordinator.hasBackgroundWork || !!this.currentModel?.hasPendingWork
+      || !!this.currentModel?.hasQueuedInput || !!this.childOwner?.isWorking;
   }
 
   /** Main-destination work already published to the user, excluding detached side work. */
   get hasMainBackgroundWork(): boolean { return this.coordinator.publishedBackgroundWork; }
 
+  /** Work that can delay a main turn's completion. A queued prompt belongs to the next turn. */
+  get hasPendingTurnWork(): boolean {
+    return this.hasMainBackgroundWork || !!this.currentModel?.hasPendingWork;
+  }
+
   /** Main transcript work, excluding the independently owned side chat. */
   get isMainWorking(): boolean {
-    return this.coordinator.isWritingNativeHistory || this.hasActiveTurn || this.hasMainBackgroundWork || !!this.currentModel?.hasPendingWork;
+    // An idle approval can write native history without generating a response.
+    return this.coordinator.isWritingNativeHistory || this.hasActiveTurn || this.hasPendingTurnWork || !!this.currentModel?.hasQueuedInput;
   }
 
   /** Any foreground or background work a user can see. */
@@ -262,8 +284,7 @@ export class ChatSessionRuntime {
    * provider work stay untouched until the drain has joined navigation and close.
    */
   beginShutdown(): void {
-    if (this.lifetime !== 'open') return;
-    this.lifetime = 'closing';
+    if (!this.disposal.begin()) return;
     this.mailboxOwner?.clear();
     this.turns.cancel('shutdown');
     this.childOwner?.beginShutdown();
@@ -288,14 +309,24 @@ export class ChatSessionRuntime {
   }
 
   private replaceIdentity(conversationId: string | null, providerId: ProviderId | null, draftModel: string | null): void {
-    if (this.conversationId !== null && (conversationId !== this.conversationId || providerId !== this.providerId)) {
-      throw new Error('Cannot replace the identity of a bound session');
+    const current = this.binding;
+    if (current.phase === 'bound') {
+      if (conversationId !== current.conversationId || providerId !== current.providerId) {
+        throw new Error('Cannot replace the identity of a bound session');
+      }
+      return;
     }
-    if (this.conversationId !== conversationId || this.providerId !== providerId || this.draftModel !== draftModel) {
-      this.identityRevisionValue++;
-      Object.assign(this.identity, { conversationId, providerId, draftModel });
-      this.publish('identity');
+
+    if (conversationId === null) {
+      if (providerId === current.providerId && draftModel === current.draftModel) return;
+      this.binding = { ...current, providerId, draftModel };
+    } else {
+      // The pool must accept the ID before the draft or its revision changes.
+      current.claimConversation?.(conversationId);
+      this.binding = { phase: 'bound', conversationId, providerId };
     }
+    this.identityRevisionValue++;
+    this.publish('identity');
   }
 
   enqueueBackgroundWork(work: () => Promise<void>, independent = false): Promise<void> | null {
@@ -321,7 +352,7 @@ export class ChatSessionRuntime {
 
   dispose(options: { save?: boolean } = {}): Promise<void> {
     this.beginShutdown();
-    return this.disposal ??= this.disposeOnce(options.save !== false);
+    return this.disposal.run(() => this.disposeOnce(options.save !== false));
   }
 
   private async disposeOnce(save: boolean): Promise<void> {
@@ -344,7 +375,6 @@ export class ChatSessionRuntime {
       .then(value => ({ status: 'fulfilled' as const, value }), (reason: unknown) => ({ status: 'rejected' as const, reason })));
     model?.dispose();
     this.currentModel = null;
-    this.lifetime = 'disposed';
     this.listeners.clear();
     this.hydrationListeners.clear();
     this.signalListeners.clear();

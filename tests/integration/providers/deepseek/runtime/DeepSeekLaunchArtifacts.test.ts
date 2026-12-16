@@ -16,6 +16,8 @@ import { LoopbackSessionToolServer } from '@/core/session-tools/LoopbackSessionT
 import { SESSION_TOOL_SPECS } from '@/core/session-tools/sessionToolSpecs';
 import { prepareDeepSeekLaunchArtifacts } from '@/providers/deepseek/runtime/DeepSeekLaunchArtifacts';
 
+const REGISTRY_VERSIONS = ['0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'];
+const NATIVE_VERSIONS = ['0.2.1', '0.2.2', ...REGISTRY_VERSIONS];
 const NATIVE_PLUGIN_HOST = pathToFileURL(join(__dirname, '../../../../helpers/deepseek/NativePluginHost.mjs')).href;
 
 // The filesystem stays real; individual tests inject the transient lock errors Windows reports for files in use.
@@ -108,12 +110,12 @@ it('applies concurrent prompt edits and removals in call order and leaves an unc
     await Promise.all(edits.map(text => artifacts.writePrompt('alpha', text)));
     const promptFile = await sessionPromptFile(artifacts);
     expect(await readFile(promptFile, 'utf8')).toBe(edits.at(-1));
-    const written = await stat(promptFile);
+    const written = await stat(promptFile, { bigint: true });
     // An identical edit must not replace the file native reads.
     await artifacts.writePrompt('alpha', edits.at(-1)!);
-    expect((await stat(promptFile)).ino).toBe(written.ino);
+    expect((await stat(promptFile, { bigint: true })).ino).toBe(written.ino);
     await artifacts.writePrompt('alpha', 'changed');
-    expect((await stat(promptFile)).ino).not.toBe(written.ino);
+    expect((await stat(promptFile, { bigint: true })).ino).not.toBe(written.ino);
     expect(await readFile(promptFile, 'utf8')).toBe('changed');
     // A released session's prompt goes; claiming it again writes the same text anew.
     await Promise.all([artifacts.removePrompt('alpha'), artifacts.writePrompt('alpha', 'changed'), artifacts.removePrompt('alpha')]);
@@ -171,12 +173,15 @@ it('switches each chat agent between direct tools and code mode at its next turn
       }
       process.stdout.write(JSON.stringify({ log: native.log, mounted: native.mounted, presentation: native.presentation }));
     `;
-    for (const version of ['0.2.1', '0.2.2', '0.2.3-alpha.3']) {
+    for (const version of NATIVE_VERSIONS) {
       const drive = async (steps: unknown[], row = compatibility): Promise<{ log: string[]; mounted: string[]; presentation: { direct: string; code: string } }> =>
         JSON.parse((await promisify(execFile)(process.execPath,
           ['--input-type=module', '-e', script, row.name, JSON.stringify(row.config), JSON.stringify(steps), version, NATIVE_PLUGIN_HOST], { cwd: root })).stdout);
       const run = async (steps: unknown[]): Promise<string[]> => (await drive(steps)).log;
       const { mounted, presentation: { direct, code } } = await drive([]);
+      const firstCodeMount = (id: string) => [
+        ...(code === 'run_code' ? [`${id} observe session/event`] : []), `${id} present ${code}`,
+      ];
       // The chat preset mounts 0.2.1's separate list_agents entry; later versions register it with subagent control.
       expect(mounted).toEqual(version === '0.2.1' ? ['list-agents'] : []);
       // Auxiliary agents always reach their fixed allow list directly, whatever the code-mode preference.
@@ -194,11 +199,16 @@ it('switches each chat agent between direct tools and code mode at its next turn
         { write: 'native' }, { agent: 'first', status: 'idle' },
         { write: 'both' }, { agent: 'first', status: 'running' },
         { created: 'second' },
-      ])).toEqual([`first present ${code}`, `second present ${code}`]);
+      ])).toEqual([...firstCodeMount('first'), `first captured ${code}`, `first captured ${code}`, ...firstCodeMount('second')]);
       expect(await run([
         { created: 'first' }, { created: 'second' },
         { write: 'native' }, { agent: 'first', status: 'running' },
-      ])).toEqual([`first present ${code}`, `second present ${code}`, `first dispose ${code}`, `first present ${direct}`]);
+        { agent: 'first', status: 'idle' }, { write: 'both' }, { agent: 'first', status: 'running' },
+      ])).toEqual([
+        ...firstCodeMount('first'), ...firstCodeMount('second'),
+        `first dispose ${code}`, `first present ${direct}`, `first captured ${direct}`,
+        `first dispose ${direct}`, `first present ${code}`, `first captured ${code}`,
+      ]);
     }
 
     await artifacts.writeCodeMode(false);
@@ -207,6 +217,48 @@ it('switches each chat agent between direct tools and code mode at its next turn
   } finally {
     await artifacts.dispose();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each(REGISTRY_VERSIONS)('keeps profile-enabled Computer Use tools and guidance confined to chat (dsh %s)', async version => {
+  const artifacts = await prepareDeepSeekLaunchArtifacts();
+  try {
+    const patch: LaunchPatchEntry[] = JSON.parse(await readFile(artifacts.patchPath, 'utf8'));
+    const presets = patch.flatMap(entry => entry.insert ?? []).filter(row => row.config?.plugins)
+      .map(({ config }) => [config.id, config.plugins.find(plugin => plugin.id === 'claudian-compatibility')]);
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+      const { createNativePluginHost } = await import(process.argv[1]);
+      const results = {};
+      for (const [id, row] of JSON.parse(process.argv[2])) {
+        const native = createNativePluginHost(process.argv[3]);
+        await native.apply(await import(row.name), row.config);
+        const local = [];
+        const agent = native.agent(id, { local });
+        native.emit('agent/created', { agent });
+        local.push({ name: 'cua_run_code' });
+        const { tools } = agent.ctx;
+        const assembly = await agent.assemble([{ name: 'deployment:persona-prefix' }, { name: 'computer-use:dsh-cua' }]);
+        results[id] = {
+          declared: tools.getAll(agent).map(tool => tool.name),
+          callable: ['read', 'read_image', 'glob', 'grep', 'write', 'cua_run_code'].filter(name => tools.get(name, agent)),
+          sections: assembly.sections.map(section => section.name),
+        };
+      }
+      process.stdout.write(JSON.stringify(results));
+    `, NATIVE_PLUGIN_HOST, JSON.stringify(presets), version]);
+    const readTools = ['read', 'read_image', 'glob', 'grep'];
+    const chatTools = [...readTools, 'write', 'cua_run_code'];
+    const chat = {
+      declared: chatTools, callable: chatTools,
+      sections: ['deployment:persona-prefix', 'computer-use:dsh-cua', 'tool:read', 'tool:write'],
+    };
+    expect(JSON.parse(stdout)).toEqual({
+      claudian: chat, 'claudian-code': chat,
+      'claudian-read-only': { declared: readTools, callable: readTools, sections: ['deployment:persona-prefix', 'tool:read'] },
+      'claudian-passive': { declared: [], callable: [], sections: ['deployment:persona-prefix'] },
+    });
+  } finally {
+    await artifacts.dispose();
   }
 });
 
@@ -294,7 +346,7 @@ it('appends user plugin rows to the chat presets after Claudian\'s own rows, nev
 });
 
 // dsh 0.2.1 names a fork's source in its header; 0.2.2 omits it for ordinary forks.
-it.each([['0.2.1', true], ['0.2.2', false]])('keeps ephemeral sessions in process memory and out of every durable dsh store, leaving other sessions to native (dsh %s)', async (_version, forkLineage) => {
+it.each(NATIVE_VERSIONS)('keeps ephemeral sessions in process memory and out of every durable dsh store, leaving other sessions to native (dsh %s)', async version => {
   const root = await mkdtemp(join(tmpdir(), 'deepseek ephemeral '));
   const artifacts = await prepareDeepSeekLaunchArtifacts(root);
   try {
@@ -369,10 +421,19 @@ it.each([['0.2.1', true], ['0.2.2', false]])('keeps ephemeral sessions in proces
         // Native mints the fork's identity and creates it from the inclusive cut.
         async fork(request) {
           await Promise.resolve();
-          return backend.create(header(forkIds.shift(), { ...(forkLineage ? { parentSession: request.sessionId } : {}), isSeeded: true }), { inheritedEventCount: request.atSeq + 1 });
+          const inheritedEventCount = request.atSeq + 1;
+          const seed = Array.from({ length: inheritedEventCount }, (_, seq) => event(seq));
+          seed.push({ ...event(inheritedEventCount), type: 'session/end-seed', data: { inherited: true } });
+          const parentSource = version === '0.2.1' || version === '0.2.2'
+            ? undefined : { sessionId: request.sessionId, endSeq: inheritedEventCount, events: seed };
+          const handle = await backend.create(header(forkIds.shift(), {
+            ...(version === '0.2.1' ? { parentSession: request.sessionId } : {}), isSeeded: true,
+          }), { inheritedEventCount, parentSource });
+          if (!handle.native && !parentSource) await handle.append(seed);
+          return handle;
         },
       };
-      const forkLineage = process.argv[4] === 'true';
+      const version = process.argv[4];
       const forkIds = [];
       const loader = { import: async name => name.endsWith('attachment-local') ? { LocalAttachmentStore } : { DeepSeekUploadIndex } };
       const services = { sessionPersistence: backend, attachments, sessionController, agents, loader };
@@ -432,14 +493,13 @@ it.each([['0.2.1', true], ['0.2.2', false]])('keeps ephemeral sessions in proces
         const handle = forks[id] = await sessionController.fork({ sessionId: parent, atSeq: inheritedEventCount - 1 });
         out[id] = handle.native ? 'native' : 'memory';
       }
-      // Native stores a fork's inherited seed as the start of its own log, from seq 0, then its live suffix.
-      await forks.side.append([0, 1, 2, 3, 4].map(event));
-      emit('session/event', { id: 'side' }, event(5));
+      // Both paths store events 0–4 and the end marker at 5 before the first live event.
+      emit('session/event', { id: 'side' }, event(6));
       await forks.side.close();
       const reopened = await backend.open('side', 'write');
       out.sideLog = { seqs: (await reopened.read()).events.map(e => e.seq), inherited: reopened.inheritedEventCount, stat: (await backend.stat('side')).eventCount };
-      await reopened.append([event(6)]);
-      out.sideLog.appended = (await reopened.read(6)).events.map(e => e.seq);
+      await reopened.append([event(7)]);
+      out.sideLog.appended = (await reopened.read(7)).events.map(e => e.seq);
       const subagentOfSaved = await backend.create(header('saved-subagent', { parentSession: 'saved', origin: 'subagent' }), { inheritedEventCount: 5 });
       out['saved-subagent'] = subagentOfSaved.native ? 'native' : 'memory';
 
@@ -483,7 +543,7 @@ it.each([['0.2.1', true], ['0.2.2', false]])('keeps ephemeral sessions in proces
     // Two forks of `saved` at checkpoint 4 race for one token; a fork at another checkpoint never takes it.
     const withdraw = await artifacts.offerEphemeralFork('saved', 4);
     const result = JSON.parse((await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, row.name, JSON.stringify(row.config),
-      JSON.stringify([['other-cut', 'saved', 3], ['side', 'saved', 5], ['second', 'saved', 5]]), String(forkLineage)], { cwd: root })).stdout);
+      JSON.stringify([['other-cut', 'saved', 3], ['side', 'saved', 5], ['second', 'saved', 5]]), version], { cwd: root })).stdout);
     await withdraw();
     expect(JSON.parse(await readFile(row.config.stateFile, 'utf8'))).toEqual({ forks: [] });
 
@@ -493,7 +553,7 @@ it.each([['0.2.1', true], ['0.2.2', false]])('keeps ephemeral sessions in proces
     expect(result.errors).toEqual({ gap: true, 'second writer': true });
     expect(result.childNative).toBe(false);
     expect([result['other-cut'], result.side, result.second, result['saved-subagent']]).toEqual(['native', 'memory', 'native', 'native']);
-    expect(result.sideLog).toEqual({ seqs: [0, 1, 2, 3, 4, 5], inherited: 5, stat: 6, appended: [6] });
+    expect(result.sideLog).toEqual({ seqs: [0, 1, 2, 3, 4, 5, 6], inherited: 5, stat: 7, appended: [7] });
     expect(result.backend).toEqual(['create saved', 'open saved write', 'stat saved', 'create other-cut@3', 'create second@5', 'create saved-subagent@5']);
     expect(result.projcache).toEqual(['saved']);
     expect(result.workspaces).toEqual([['p'], ['saved']]);

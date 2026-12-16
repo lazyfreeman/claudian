@@ -1,0 +1,85 @@
+/* Sandboxed widgets in assistant replies. The frame is transparent so the chat background shows through. */
+.claudian-container .claudian-widget {
+  position: relative;
+  margin: 0.75em 0;
+  padding-top: 28px;
+}
+
+.claudian-container .claudian-widget-generating {
+  position: absolute;
+  top: 12px;
+  transform: translateY(-50%);
+  left: 4px;
+  right: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claudian-container .claudian-widget-frame {
+  display: block;
+  width: 100%;
+  /* Only completed widgets reserve the browser's default height before the first measurement. */
+  height: var(--claudian-widget-height, 150px);
+  border: none;
+  background: transparent;
+}
+
+/* A frame not yet loaded holds a blank page in the browser's scheme; it keeps its space unseen. */
+.claudian-container .claudian-widget-frame:not([srcdoc]) {
+  visibility: hidden;
+}
+
+/* Matches the scheme the frame's documents declare; a mismatch makes Chromium paint an opaque backdrop. */
+.claudian-container .claudian-widget-frame--light {
+  color-scheme: light;
+}
+
+.claudian-container .claudian-widget-frame--dark {
+  color-scheme: dark;
+}
+
+.claudian-container .claudian-widget-frame[hidden],
+.claudian-container .claudian-widget-source[hidden],
+.claudian-container .claudian-widget-error[hidden] {
+  display: none;
+}
+
+.claudian-container .claudian-widget-toggle {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  height: 24px;
+  width: 24px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.claudian-container .claudian-widget-toggle:hover,
+.claudian-container .claudian-widget-toggle:active,
+.claudian-container .claudian-widget-toggle:focus-visible,
+.claudian-container .claudian-widget-toggle[aria-pressed="true"] {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.claudian-container .claudian-widget-toggle svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentcolor;
+}
+
+.claudian-container .claudian-widget-error {
+  margin-top: 4px;
+  color: var(--text-error);
+  font-size: calc(12 * var(--claudian-font-px));
+}

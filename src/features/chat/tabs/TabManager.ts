@@ -42,6 +42,7 @@ import type {
   TabManagerCallbacks,
 } from '@/features/chat/tabs/types';
 import { linkedContentExists, ViewerSlot } from '@/features/chat/tabs/ViewerSlot';
+import { t } from '@/i18n/i18n';
 import type { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
 
 type CreateTabOptions = {
@@ -112,6 +113,7 @@ export class TabManager implements TabManagerInterface {
   private readonly runtimeCallbackHost: TabRuntimeCallbackHost;
   /** The view's single replaceable preview; the only creator of provisional tabs. */
   readonly viewerSlot: ViewerSlot;
+  // Destruction can run directly or follow a separately joined view snapshot drain.
   private destructionPromise: Promise<void> | null = null;
   private shutdownDrainPromise: Promise<void> | null = null;
 
@@ -151,8 +153,8 @@ export class TabManager implements TabManagerInterface {
       membership,
       callbacks,
       assembleRestored: identity => this.#assembleRestoredTab(identity),
-      ensureWorkspaceServices: (tab, providerId, reason) => (
-        this.providerPresence.ensureWorkspaceServices(tab, providerId, reason)
+      ensureWorkspaceServices: (tab, providerId) => (
+        this.providerPresence.ensureWorkspaceServices(tab, providerId)
       ),
       revalidateSession: tab => {
         const { conversationId } = tab;
@@ -296,6 +298,12 @@ export class TabManager implements TabManagerInterface {
     const conversation = conversationId
       ? this.plugin.getConversationMetadata(conversationId)
       : undefined;
+    if (conversationId && !conversation) {
+      // The startup scan can retire a session after its tab was restored.
+      if (!restoredIdentity || !membership.isTabAlive(restoredIdentity)) return null;
+      restoredIdentity = this.#resetRestoredTab(restoredIdentity);
+      new Notice(t('chat.sessionTools.sessionMissing'));
+    }
 
     let tab: AssembledTabRuntime | null = null;
     try {
@@ -457,7 +465,7 @@ export class TabManager implements TabManagerInterface {
 
   private async revealTab(tabId: TabId, isCurrent: () => boolean = () => true, options: SessionRevealOptions = {}): Promise<void> {
     const identity = this.membership.getIdentity(tabId);
-    await this.plugin.app.workspace.revealLeaf(this.view.leaf);
+    await this.view.reveal();
     if (!isCurrent()) return;
     // Navigation joins teardown so it can choose another owner after attachment release.
     // Duplicate-owner lookup during assembly must not join: it may itself be the close's successor.
@@ -640,18 +648,24 @@ export class TabManager implements TabManagerInterface {
         if (runtime) {
           await this.rebindTab(runtime, null, () => membership.isTabStateMutable(runtime));
         } else {
-          const blank = createTabIdentity(this.plugin.settings, null, {
-            tabId: identity.id,
-            ...(identity.label ? { label: identity.label } : {}),
-          });
-          membership.replaceRestored(blank);
-          this.providerPresence.startForTab(blank);
-          this.callbacks.onTabConversationChanged?.(blank.id, null);
-          this.callbacks.onTabDraftChanged?.(blank.id, blank.draftModel);
+          this.#resetRestoredTab(identity);
         }
       } catch (error) { errors.push(error); }
     }
     if (errors.length > 0) throw errors[0];
+  }
+
+  #resetRestoredTab(identity: TabIdentity): TabIdentity {
+    const blank = createTabIdentity(this.plugin.settings, null, {
+      tabId: identity.id,
+      lifecycleState: identity.lifecycleState,
+      ...(identity.label ? { label: identity.label } : {}),
+    });
+    this.membership.replaceRestored(blank);
+    this.providerPresence.startForTab(blank);
+    this.callbacks.onTabConversationChanged?.(blank.id, null);
+    this.callbacks.onTabDraftChanged?.(blank.id, blank.draftModel);
+    return blank;
   }
 
   /** Gets the number of tabs. */
@@ -901,9 +915,7 @@ export class TabManager implements TabManagerInterface {
   /** Joins navigation and draft promotion before capturing view identity. */
   async drainForShutdownSnapshot(): Promise<void> {
     this.beginShutdown();
-    if (!this.shutdownDrainPromise) {
-      this.shutdownDrainPromise = this.#drainForShutdownSnapshotOnce();
-    }
+    this.shutdownDrainPromise ??= this.#drainForShutdownSnapshotOnce();
     await this.shutdownDrainPromise;
   }
 
@@ -950,9 +962,7 @@ export class TabManager implements TabManagerInterface {
 
   /** Destroys all tabs and cleans up resources. */
   async destroy(): Promise<void> {
-    if (!this.destructionPromise) {
-      this.destructionPromise = this.#destroyOnce();
-    }
+    this.destructionPromise ??= this.#destroyOnce();
     await this.destructionPromise;
   }
 

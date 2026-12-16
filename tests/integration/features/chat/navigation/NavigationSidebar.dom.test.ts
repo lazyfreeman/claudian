@@ -67,23 +67,23 @@ it('localizes the named navigation controls and the directory in the selected lo
   Object.defineProperty(secondMessage, 'offsetTop', { configurable: true, value: 1_200 });
   Object.defineProperty(messagesEl, 'scrollTop', { configurable: true, value: 1_000 });
 
-  const intents: string[] = [];
-  sidebar.setOnScrollIntent(intent => intents.push(intent));
+  const navigate = vi.fn();
+  sidebar.setOnNavigate(navigate);
 
   fireEvent.click(view.getByRole('button', { name: names.top }));
-  expect(intents).toEqual(['away']);
+  expect(navigate).toHaveBeenNthCalledWith(1, 'away');
   expect(messagesEl.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'smooth' });
 
   fireEvent.click(view.getByRole('button', { name: names.bottom }));
-  expect(intents).toEqual(['away', 'bottom']);
+  expect(navigate).toHaveBeenNthCalledWith(2, 'bottom');
   expect(messagesEl.scrollTo).toHaveBeenLastCalledWith({ top: 2_000, behavior: 'smooth' });
 
   fireEvent.click(view.getByRole('button', { name: names.previous }));
-  expect(intents).toEqual(['away', 'bottom', 'away']);
+  expect(navigate).toHaveBeenNthCalledWith(3, 'away');
   expect(messagesEl.scrollTo).toHaveBeenLastCalledWith({ top: 590, behavior: 'smooth' });
 
   fireEvent.click(view.getByRole('button', { name: names.next }));
-  expect(intents).toEqual(['away', 'bottom', 'away', 'away']);
+  expect(navigate).toHaveBeenNthCalledWith(4, 'away');
   expect(messagesEl.scrollTo).toHaveBeenLastCalledWith({ top: 1_190, behavior: 'smooth' });
 
   const directory = view.getByRole('button', { name: names.directory });
@@ -101,7 +101,7 @@ it('localizes the named navigation controls and the directory in the selected lo
   entry.focus();
   expect(document.activeElement).toBe(entry);
   fireEvent.click(entry);
-  expect(intents).toEqual(['away', 'bottom', 'away', 'away', 'away']);
+  expect(navigate).toHaveBeenNthCalledWith(5, 'away');
   expect(messagesEl.scrollTo).toHaveBeenLastCalledWith({ top: 1_190, behavior: 'smooth' });
   expect(view.queryByRole('button', { name: '2. Second question' })).toBeNull();
   expect(directory.getAttribute('aria-expanded')).toBe('false');
@@ -169,6 +169,60 @@ it.each(['select', 'escape'] as const)('returns focus to the directory toggle af
   expect(document.activeElement).toBe(toggle);
   expect(vi.mocked(messagesEl.scrollTo).mock.calls.length).toBe(action === 'select' ? 1 : 0);
   expect(await axe(parentEl)).toHaveNoViolations();
+});
+
+it('brightens the bottom button only for new content below the reader, until they catch up', async () => {
+  const { messagesEl, view, parentEl } = mount(true);
+  const bottom = view.getByRole('button', { name: 'Scroll to bottom' });
+  const frame = () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+  const opacity = () => Number(getComputedStyle(bottom).opacity);
+  const dim = opacity();
+  messagesEl.scrollTop = 1100;
+  fireEvent.scroll(messagesEl);
+  await frame();
+  expect(opacity()).toBe(dim);
+  Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, value: 2_100 });
+  triggerResize(messagesEl.lastElementChild!, { contentRect: new DOMRectReadOnly(), contentBoxSize: [], borderBoxSize: [], devicePixelContentBoxSize: [] });
+  await frame();
+  expect(opacity()).toBeGreaterThan(dim);
+  expect(await axe(parentEl)).toHaveNoViolations();
+  messagesEl.scrollTop = 1700;
+  fireEvent.scroll(messagesEl);
+  await frame();
+  expect(opacity()).toBe(dim);
+  messagesEl.scrollTop = 1200;
+  fireEvent.scroll(messagesEl);
+  await frame();
+  expect(opacity()).toBe(dim);
+  // An earlier diagram pushes the reader and the end down by the same amount.
+  Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, value: 2_300 });
+  messagesEl.scrollTop += 200;
+  fireEvent.scroll(messagesEl);
+  await frame();
+  expect(opacity()).toBe(dim);
+});
+
+it('stops measuring the transcript on destroy, including queued and later visibility updates', () => {
+  vi.useFakeTimers();
+  try {
+    const { messagesEl, sidebar, view } = mount(false);
+    const measure = vi.fn(() => 2_000);
+    Object.defineProperty(messagesEl, 'scrollHeight', { configurable: true, get: measure });
+    sidebar.updateVisibility();
+    vi.advanceTimersToNextFrame();
+    expect(view.getByRole('button', { name: 'Scroll to top' })).toBeInstanceOf(HTMLButtonElement);
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    sidebar.updateVisibility();
+    sidebar.destroy();
+    vi.advanceTimersToNextFrame();
+    expect(measure).not.toHaveBeenCalled();
+    sidebar.updateVisibility();
+    vi.advanceTimersToNextFrame();
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps the navigation out of the accessibility tree and tab order while it is not shown', () => {

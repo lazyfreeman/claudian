@@ -40,7 +40,8 @@ describe('OpenCode v2 checkpoint forks', () => {
     env = await createForkTestEnvironment();
     server = new OpencodeServerService();
     const services = { serverService: server, dispose: () => server.dispose() };
-    ProviderWorkspaceRegistry.setServices('opencode', services);
+    ProviderWorkspaceRegistry.register('opencode', { initialize: async () => services });
+    await ProviderWorkspaceRegistry.ensureInitialized(env.host, 'opencode');
     history = new OpencodeConversationHistoryService({ getServerService: async () => server });
     backend = new OpencodeExecutionBackend(env.host.getRuntimeHost('opencode'), { serverService: server });
     databasePath = path.join(env.root, 'native.db');
@@ -49,7 +50,7 @@ describe('OpenCode v2 checkpoint forks', () => {
     writeFileSync(databasePath, JSON.stringify({ sessions: { source: nativeMessages }, requests: [] }));
     env.host.settings.providerConfigs.opencode = { enabled: true, cliPathsByHost: { [getInstallationKey()]: cliPath }, environmentVariables: `OPENCODE_DB=${databasePath}` };
   });
-  afterEach(async () => { ProviderWorkspaceRegistry.setServices('opencode', undefined); await server.dispose(); await env.dispose(); });
+  afterEach(async () => { await ProviderWorkspaceRegistry.disposeInitialized(); await env.dispose(); });
 
   async function openSource() {
     const conversation = await env.repository.create({ providerId: 'opencode' });
@@ -94,7 +95,7 @@ describe('OpenCode v2 checkpoint forks', () => {
     // Its first send forks the fork through its own copy of that reply.
     await sendFirst(nested!.providerState?.forkSource);
     expect(state().requests.at(-1)).toEqual(turn === 0 ? {} : { before: `${childId}-2` });
-  }, 15000);
+  });
 
   it('refuses at the first send a reply the fork did not inherit, creating no native child', async () => {
     const childId = await sendFirst({ sessionId: 'source', resumeAt: 'y-assistant' });

@@ -7,8 +7,10 @@ import {
   existsSync,
   mkdirSync,
   promises as fsPromises,
+  readdirSync,
   readFileSync,
 } from 'fs';
+import { obsidianPluginPath } from './scripts/obsidianPluginPath.mjs';
 import { assertRuntimeDependencyParity } from './scripts/runtimeDependencyParity.mjs';
 import rendererSafeUnrefHelpers from './scripts/rendererSafeUnref.js';
 import desktopRuntimeAliasHelpers from './scripts/desktopRuntimeAliases.js';
@@ -34,6 +36,47 @@ if (existsSync('.env.local')) {
 
 const prod = process.argv[2] === 'production';
 if (prod) assertRuntimeDependencyParity(process.cwd());
+
+const styles = 'src/style/index.css';
+const checkStyleModules = {
+  name: 'check-style-modules',
+  setup(build) {
+    // esbuild otherwise leaves remote @imports in the installed stylesheet.
+    build.onResolve({ filter: /^(?:https?:)?\/\//i }, ({ kind, path }) => {
+      if (kind === 'import-rule') return { errors: [{ text: `Expected a local CSS module: ${path}` }] };
+    });
+
+    build.onLoad({ filter: /[\\/]src[\\/]style[\\/]index\.css$/ }, ({ path: index }) => {
+      const dir = path.dirname(index);
+      const contents = readFileSync(index, 'utf8');
+      const imports = new Set();
+      const errors = [];
+      const pattern = /^\s*@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/gm;
+      const uncommented = contents.replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const [, specifier] of uncommented.matchAll(pattern)) {
+        const file = path.resolve(dir, specifier);
+        if (!file.startsWith(dir + path.sep) || !file.endsWith('.css')) {
+          errors.push({ text: `Invalid @import in ${styles}: ${specifier}` });
+        } else {
+          imports.add(file);
+        }
+      }
+      if (!imports.size) errors.push({ text: `No @import entries found in ${styles}` });
+
+      // esbuild watches imports itself. Also watch directories for new, unregistered files.
+      const watchDirs = [dir];
+      for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+        const file = path.join(entry.parentPath, entry.name);
+        if (entry.isDirectory()) watchDirs.push(file);
+        if (entry.isFile() && file !== index && file.endsWith('.css') && !imports.has(file)) {
+          const name = path.relative(dir, file).split(path.sep).join('/');
+          errors.push({ text: `CSS file not imported in ${styles}: ${name}` });
+        }
+      }
+      return { contents, loader: 'css', resolveDir: dir, watchDirs, errors };
+    });
+  },
+};
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -158,31 +201,21 @@ function createPatchRendererUnsafeUnref(outputPaths) {
   };
 }
 
-// Obsidian plugin folder path (set via OBSIDIAN_VAULT env var or .env.local)
-const OBSIDIAN_VAULT = process.env.OBSIDIAN_VAULT;
-const OBSIDIAN_PLUGIN_PATH = OBSIDIAN_VAULT && existsSync(OBSIDIAN_VAULT)
-  ? path.join(OBSIDIAN_VAULT, '.obsidian', 'plugins', 'claudian')
-  : null;
-
 // Plugin to copy built files to Obsidian plugin folder
 const copyToObsidian = {
   name: 'copy-to-obsidian',
   setup(build) {
     build.onEnd((result) => {
       if (result.errors.length > 0) return;
-      if (!OBSIDIAN_PLUGIN_PATH) return;
+      const destination = obsidianPluginPath(process.env.OBSIDIAN_VAULT, process.cwd());
+      if (!destination) return;
+      mkdirSync(destination, { recursive: true });
 
-      if (!existsSync(OBSIDIAN_PLUGIN_PATH)) {
-        mkdirSync(OBSIDIAN_PLUGIN_PATH, { recursive: true });
-      }
-
-      const files = ['main.js', 'manifest.json', 'styles.css'];
+      const files = ['main.js', 'manifest.json', 'styles.css'].filter(existsSync);
       for (const file of files) {
-        if (existsSync(file)) {
-          copyFileSync(file, path.join(OBSIDIAN_PLUGIN_PATH, file));
-          console.log(`Copied ${file} to Obsidian plugin folder`);
-        }
+        copyFileSync(file, path.join(destination, file));
       }
+      if (files.length) console.log(`Copied ${files.join(', ')} to Obsidian plugin folder`);
     });
   }
 };
@@ -206,14 +239,15 @@ const external = [
   'node:*',
 ];
 
-const mainContext = await esbuild.context({
-  entryPoints: ['src/main.ts'],
+const options = {
+  entryPoints: { main: 'src/main.ts', styles },
   alias: {
     ...createDesktopRuntimeAliases(),
   },
   bundle: true,
   define: createDesktopRuntimeDefines(),
   plugins: [
+    checkStyleModules,
     patchSdkImportMeta,
     omitUnusedClaudeSdkPeers,
     createCompressedStaticAssetsPlugin(),
@@ -225,16 +259,16 @@ const mainContext = await esbuild.context({
   loader: { '.wasm': 'binary' },
   target: 'es2022',
   charset: 'utf8',
-  logLevel: 'info',
+  logLevel: prod ? 'warning' : 'info',
   minify: prod,
   sourcemap: prod ? false : 'inline',
   treeShaking: true,
-  outfile: 'main.js',
-});
+  outdir: '.',
+};
 
 if (prod) {
-  await mainContext.rebuild();
-  process.exit(0);
+  await esbuild.build(options);
 } else {
-  await mainContext.watch();
+  const context = await esbuild.context(options);
+  await context.watch();
 }

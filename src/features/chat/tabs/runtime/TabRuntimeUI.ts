@@ -171,9 +171,7 @@ function buildInputToolbar(
     sideChat.updateSideSettings(patch);
     const tab = runtimeRef.requirePublished();
     tab.ui.modelSelector.updateDisplay();
-    tab.ui.effortSelector.updateDisplay();
     tab.ui.permissionToggle.updateDisplay();
-    tab.ui.serviceTierToggle.updateDisplay();
     return true;
   };
 
@@ -185,6 +183,7 @@ function buildInputToolbar(
       return getSessionChatUIConfig(core, plugin);
     },
     getCapabilities: () => getSessionCapabilities(core, plugin),
+    getEffortReturnPoints: () => (getSelectedSideChat()?.runtime ?? core.session.runtime).effortReturnPoints,
     getSettings: () => {
       const base = getSessionSettingsSnapshot(core.session.runtime, plugin);
       const sideSettings = getSelectedSideChat()?.runtime?.settings;
@@ -251,10 +250,7 @@ function buildInputToolbar(
           { plugin: plugin.providerHost },
         );
         if (!isSelectionTargetCurrent()) return;
-        tab.ui.effortSelector.updateDisplay();
-        tab.ui.serviceTierToggle.updateDisplay();
         tab.ui.modelSelector.updateDisplay();
-        tab.ui.modelSelector.renderOptions();
         applyProviderUIGating(tab, plugin);
         return;
       }
@@ -311,10 +307,7 @@ function buildInputToolbar(
         { plugin: plugin.providerHost },
       );
       if (!isSelectionTargetCurrent()) return;
-      tab.ui.effortSelector.updateDisplay();
-      tab.ui.serviceTierToggle.updateDisplay();
       tab.ui.modelSelector.updateDisplay();
-      tab.ui.modelSelector.renderOptions();
     },
     onEffortLevelChange: async (effort: string) => {
       if (applySideSetting({ reasoning: effort })) return;
@@ -409,9 +402,7 @@ export function buildTabRuntimeUI(
     contextTray,
     ...contextManagers,
     modelSelector: toolbar.modelSelector,
-    effortSelector: toolbar.effortSelector,
     permissionToggle: toolbar.permissionToggle,
-    serviceTierToggle: toolbar.serviceTierToggle,
     composerDropdown,
     contextUsageMeter: toolbar.contextUsageMeter,
     toolbarMenus: toolbar.menus,

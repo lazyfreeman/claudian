@@ -46,7 +46,7 @@ it('retains stale rows without automatic discovery and preserves missing selecti
   catalog.markStale();
   await catalog.refresh();
   expect(discover).toHaveBeenCalledTimes(1);
-  expect(catalog.getSnapshot()).toMatchObject({ stale: true, selectedIds: ['selected', 'missing'], defaultModelId: 'selected' });
+  expect(catalog.getSnapshot()).toMatchObject({ stale: true, selectedIds: ['selected', 'missing'] });
   expect(catalog.getSnapshot().models).toContainEqual(expect.objectContaining({ id: 'missing', isAvailable: false }));
   await catalog.refresh({ force: true });
   expect(catalog.getSnapshot().stale).toBe(false);
@@ -60,6 +60,22 @@ it('keeps cached rows when discovery fails and clears the error on an explicit r
   expect(catalog.getSnapshot()).toMatchObject({ status: 'failed', models: expect.arrayContaining([expect.objectContaining({ id: 'selected' })]) });
   await catalog.refresh({ force: true });
   expect(catalog.getSnapshot().status).toBe('ready');
+});
+
+it('admits a forced retry as soon as observers see discovery fail', async () => {
+  const { catalog, discover } = fixture();
+  discover.mockRejectedValueOnce(new Error('Offline'));
+  let retry: Promise<unknown> | undefined;
+  catalog.observe(() => {
+    if (catalog.getSnapshot().status === 'failed') retry = catalog.refresh({ force: true });
+  });
+  try {
+    await catalog.refresh();
+    await retry;
+    expect(catalog.getSnapshot()).toMatchObject({ status: 'ready', error: undefined });
+  } finally {
+    await catalog.dispose();
+  }
 });
 
 it('does not mark superseded discovery fresh', async () => {

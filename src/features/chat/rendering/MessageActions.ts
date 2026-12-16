@@ -3,12 +3,11 @@ import { Menu, Notice, setIcon } from 'obsidian';
 import type { ChatRewindMode } from '@/core/execution';
 import type { ProviderCapabilities } from '@/core/providers/types';
 import type { ChatMessage } from '@/core/types';
+import { bindCopyFeedback } from '@/features/chat/rendering/markdown/CopyableCodeFence';
 import { getResponseElementKind } from '@/features/chat/rendering/ResponseLayout';
 import { formatConversationDirectoryTitle } from '@/features/chat/utils/conversationDirectoryTitle';
-import { isFullSessionForkReply } from '@/features/chat/utils/fullSessionFork';
 import { findRewindContext } from '@/features/chat/utils/rewind';
 import { t } from '@/i18n/i18n';
-import { bindCopyFeedback } from '@/shared/components/CopyableCodeFence';
 
 export interface MessageActionCallbacks {
   rewind?: (messageId: string, mode?: ChatRewindMode) => Promise<void>;
@@ -56,13 +55,6 @@ export class MessageActions {
     return !!this.callbacks.branches && !!this.getCapabilities().supportsConversationBranches;
   }
 
-  /** A full-session fork is offered only on the latest response. */
-  retireFullSessionForks(): void {
-    if (this.getCapabilities().forkMode === 'full-session') {
-      this.messagesEl.querySelectorAll('.claudian-message-fork-btn').forEach(button => button.remove());
-    }
-  }
-
   /**
    * Adds a user prompt's toolbar. Live prompts wait for their saved identity
    * (see `refreshActionButtons`); replayed prompts get rewind immediately.
@@ -101,7 +93,6 @@ export class MessageActions {
     msgEl: HTMLElement,
     contentEl: HTMLElement,
     msg: ChatMessage,
-    isLatest: boolean,
     answer: string | null,
   ): void {
     const toolbar = this.#getOrCreateToolbar(msgEl);
@@ -112,20 +103,23 @@ export class MessageActions {
       }
     }
     if (answer?.trim()) this.addTextCopyButton(toolbar, answer);
-    // A full-session fork copies the whole native session, so it needs the latest finished reply rather than a native id.
-    const forkable = this.getCapabilities().forkMode === 'full-session'
-      ? isLatest && isFullSessionForkReply(msg)
-      : !!msg.assistantMessageId;
-    if (answer !== null && this.callbacks.fork && forkable) {
+    if (answer !== null && this.callbacks.fork && msg.assistantMessageId) {
       this.#addForkButton(msgEl, msg.id);
     }
     const stats = msg.turnStats;
     if (msg.role === 'assistant' && !msg.isInterrupt && stats && this.getCapabilities().supportsResponseThroughput) {
       const rate = (stats.outputTokens / (stats.durationMs / 1000)).toFixed(1);
+      const details = [t('chat.subagentUI.tokens', { value: stats.outputTokens.toLocaleString() }), formatTurnDuration(stats.durationMs)];
+      if (stats.reasoningTokens !== undefined) {
+        details.push(t('chat.throughput.reasoning', { count: stats.reasoningTokens.toLocaleString() }));
+      }
+      if (stats.firstOutputMs !== undefined) {
+        details.push(t('chat.throughput.firstOutput', { time: formatTurnDuration(stats.firstOutputMs) }));
+      }
       // Obsidian renders aria-label as its tooltip; a title would duplicate it.
       toolbar.createSpan({
         cls: 'claudian-response-throughput', text: `${rate} tok/s`,
-        attr: { 'aria-label': `${stats.outputTokens.toLocaleString()} tokens · ${formatTurnDuration(stats.durationMs)}` },
+        attr: { 'aria-label': details.join(' · ') },
       });
     }
     this.appendTimestamp(msgEl, msg.role === 'user' ? msg.timestamp : msg.completedAt);
@@ -233,7 +227,7 @@ export class MessageActions {
     const unavailable = button.dataset.branchUnavailable === 'true';
     button.disabled = busy || unavailable;
     // Obsidian uses aria-label for its tooltip; title would add a second one.
-    button.setAttribute('aria-description', busy ? 'Wait for the current response to finish.'
+    button.setAttribute('aria-description', busy ? t('chat.branching.busy')
       : unavailable ? button.dataset.branchUnavailableReason ?? '' : '');
   }
 
@@ -269,14 +263,14 @@ export class MessageActions {
         cls: 'claudian-branch-marker', attr: { 'aria-hidden': 'true' },
       });
       if (marker) setIcon(marker, 'git-branch');
-      addButton('Previous branch', 'chevron-left', branches[index - 1], index === 0, 'No previous branch.');
+      addButton(t('chat.branching.previous'), 'chevron-left', branches[index - 1], index === 0, t('chat.branching.noPrevious'));
       const position = toolbar.createSpan({ cls: 'claudian-branch-position', text: `${index + 1}/${branches.length}`,
-        attr: { 'aria-label': `Branch ${index + 1} of ${branches.length}` } });
+        attr: { 'aria-label': t('chat.branching.position', { index: index + 1, count: branches.length }) } });
       toolbar.insertBefore(position, anchor);
-      addButton('Next branch', 'chevron-right', branches[index + 1], index === branches.length - 1, 'No next branch.');
+      addButton(t('chat.branching.next'), 'chevron-right', branches[index + 1], index === branches.length - 1, t('chat.branching.noNext'));
     }
-    addButton('Branch from this prompt', 'git-branch', undefined, !message.userMessageId,
-      'Branching is available after this prompt is saved.');
+    addButton(t('chat.branching.fromPrompt'), 'git-branch', undefined, !message.userMessageId,
+      t('chat.branching.savedRequired'));
     if (focusedAction) {
       Array.from(toolbar.querySelectorAll<HTMLButtonElement>('[data-branch-action]'))
         .find(button => button.dataset.branchAction === focusedAction && !button.disabled)

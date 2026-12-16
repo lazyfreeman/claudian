@@ -6,7 +6,8 @@ import { collect, deferred } from '@test/helpers/async';
 import { answerApproval } from '@test/helpers/features/chat/approvalDecisionOptions';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { AntigravityNativeProcess,type CapturedAntigravityAgent } from '@test/helpers/providers/antigravity/AntigravityNativeProcess';
-import { testTime } from '@test/helpers/testClock';
+import { installAntigravitySteps, planner, promptStep, resultStep, timedReply } from '@test/helpers/providers/antigravity/AntigravityStepFixture';
+import { testDate, testTime } from '@test/helpers/testClock';
 import { readWSLExec } from '@test/helpers/WSLLaunch';
 import { WSLProcessFixture } from '@test/helpers/WSLProcessFixture';
 import spawn from 'cross-spawn';
@@ -21,12 +22,16 @@ import type {
   ProviderQuestionInteractionRequest,
   ProviderSessionConfig,
   ProviderSessionEvent,
+  RewindableExecutionSession,
   SteerableExecutionSession,
 } from '@/core/execution';
 import { ProviderExecutionLifecycleRegistry } from '@/core/execution';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { ACPRequestPermissionRequest } from '@/providers/acp';
+import { AntigravitySessionForker } from '@/providers/antigravity/app/AntigravitySessionForker';
 import { AntigravityExecutionBackend } from '@/providers/antigravity/execution/AntigravityExecutionBackend';
+import type { AntigravityExecutionSessionOptions } from '@/providers/antigravity/execution/AntigravityExecutionSession';
 import { resolveAntigravityTranscriptPaths } from '@/providers/antigravity/history/AntigravityHistoryPaths';
 import { updateAntigravityProviderSettings } from '@/providers/antigravity/settings';
 
@@ -131,7 +136,8 @@ async function createSession(
   overrides: Partial<ProviderSessionConfig> = {},
   peerSetup: (peer: AntigravityNativeProcess) => void = () => {},
   hostOverrides: Partial<ProviderHost> = {},
-): Promise<ProviderExecutionSession & SteerableExecutionSession> {
+  sessionOptions: (host: ProviderRuntimeHost) => AntigravityExecutionSessionOptions = () => ({}),
+): Promise<ProviderExecutionSession & SteerableExecutionSession & RewindableExecutionSession> {
   vi.mocked(spawn).mockImplementation((_command, args) => {
     const index = args?.indexOf('--agent') ?? -1;
     const peer = new AntigravityNativeProcess(index >= 0 ? args?.[index + 1] : undefined, agents);
@@ -140,14 +146,15 @@ async function createSession(
     spawnWaiters = spawnWaiters.filter(waiter => (spawned.length >= waiter.count ? (waiter.resolve(), false) : true));
     return peer.child;
   });
-  const backend = new AntigravityExecutionBackend((await createHost(hostOverrides)).getRuntimeHost('antigravity'));
+  const runtimeHost = (await createHost(hostOverrides)).getRuntimeHost('antigravity');
+  const backend = new AntigravityExecutionBackend(runtimeHost, sessionOptions(runtimeHost));
   const session = backend.createSession({
     interactionPort: createInteractionPort(),
     lifecycle: 'persistent',
     nativePersistence: 'enabled',
     workingDirectory: vault,
     ...overrides,
-  }) as ProviderExecutionSession & SteerableExecutionSession;
+  }) as ProviderExecutionSession & SteerableExecutionSession & RewindableExecutionSession;
   sessions.push(session);
   return session;
 }
@@ -302,7 +309,8 @@ describe('AntigravityExecutionSession', () => {
     expect(next.newRequests).toHaveLength(0);
     expect(next.agentName).toBeUndefined();
     next.finishPrompt();
-    await collect(retry.events);
+    // No prompt reached the new session, so its first prompt still rewinds to a fresh session.
+    expect(promptId(await collect(retry.events))).toBe('after:start');
   });
 
   it.each([
@@ -377,7 +385,7 @@ describe('AntigravityExecutionSession', () => {
     peer.finishPrompt();
     await collect(run.events);
     const file = path.join(cwd, '.agents/agents/claudian-title/agent.md');
-    const initial = await stat(file);
+    const initial = await stat(file, { bigint: true });
     const stats = [];
     for (const [index, instructions] of ['Be exact.', 'New instructions.'].entries()) {
       const session = await createSession({ workingDirectory: cwd }, peer => { peer.newSessionId = `session-${index}`; });
@@ -385,12 +393,13 @@ describe('AntigravityExecutionSession', () => {
       const next = await spawnedProcess(index + 2);
       await next.waitForPrompts(1);
       expect(next.agents.get(`session-${index}`)).toMatchObject({ kind: 'custom', body: expect.stringMatching(new RegExp(`^${instructions}\n`)) });
-      stats.push(await stat(file));
+      stats.push(await stat(file, { bigint: true }));
       expect(await readdir(path.dirname(file))).toEqual(['agent.md']);
       next.finishPrompt();
       await collect(nextRun.events);
     }
-    expect(stats[0]).toMatchObject({ mtimeMs: initial.mtimeMs, ino: initial.ino });
+    expect(stats[0]).toMatchObject({ mtimeNs: initial.mtimeNs, ino: initial.ino });
+    expect(stats[1].ino).not.toBe(initial.ino);
     expect(agents.get('session-new')).toMatchObject({ kind: 'custom', body: expect.stringMatching(/^Be exact\.\n/) });
   });
 
@@ -444,6 +453,7 @@ describe('AntigravityExecutionSession', () => {
 
   it('creates a main session on agy\'s default agent, prompts under the append and applies only changed settings', async () => {
     const session = await createSession();
+    vi.useFakeTimers({ toFake: ['Date'] });
     const run = session.execute(request('hello', { instructions: 'Be exact.', reasoning: 'high' }));
     const peer = await firstPeer();
     await peer.waitForPrompts(1);
@@ -462,6 +472,7 @@ describe('AntigravityExecutionSession', () => {
     // After each model call agy reports the context it fills and the model's window.
     peer.emit({ sessionUpdate: 'usage_update', size: 1_048_576, used: 7_032 }, 'session-new');
     peer.emit({ sessionUpdate: 'usage_update', size: 1_048_576, used: 7_306 }, 'session-new');
+    vi.advanceTimersByTime(2500);
     // The response sums every model call in the turn.
     peer.finishPrompt({
       stopReason: 'end_turn',
@@ -476,8 +487,226 @@ describe('AntigravityExecutionSession', () => {
         contextTokens: 7_306, contextWindow: 1_048_576, inputTokens: 9_155, model: 'gemini-4-argon', percentage: 1,
       }),
     }));
-    expect(events.at(-1)).toMatchObject({ reason: 'completed', type: 'turn_completed' });
+    expect(events.at(-1)).toMatchObject({ reason: 'completed', type: 'turn_completed', turnStats: { outputTokens: 110, durationMs: 2500 } });
     expect(session.getSnapshot().providerSessionId).toBe('session-new');
+  });
+
+  async function startPrompt(text: string) {
+    const session = await createSession();
+    const run = session.execute(request(text));
+    const peer = await firstPeer();
+    await peer.waitForPrompts(1);
+    return { run, peer };
+  }
+
+  it.each([
+    ['Try', true], ['Try', false], ['/compact', true],
+  ] as const)('marks only a terminal native error as a failure after end_turn for %s (terminal %s)', async (prompt, terminal) => {
+    const { run, peer } = await startPrompt(prompt);
+    await installAntigravitySteps(path.join(vault, '.gemini', 'antigravity-cli'), 'session-new', [
+      { index: 0, type: 14 }, { index: 1, type: 17 }, ...(terminal ? [] : [planner(2, [])]),
+    ]);
+    peer.emit({ content: { text: 'Warning', type: 'text' }, messageId: 'step-1', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    peer.finishPrompt({ stopReason: 'end_turn' });
+    const events = await collect(run.events);
+    expect(textOf(events)).toEqual(['Warning']);
+    expect(events.some(event => event.type === 'context_compacted')).toBe(false);
+    expect(events.at(-1)).toMatchObject(terminal
+      ? { type: 'execution_error', recoverable: true, category: 'provider' }
+      : { type: 'turn_completed' });
+  });
+
+  it('emits a saved checkpoint once before the next model output, excluding unfinished checkpoints', async () => {
+    const { run, peer } = await startPrompt('Continue');
+    await installAntigravitySteps(path.join(vault, '.gemini', 'antigravity-cli'), 'session-new', [
+      { index: 0, type: 14 }, { index: 1, type: 23, status: 1 }, planner(2, []), { index: 3, type: 23 }, planner(4, []),
+    ]);
+    for (const [messageId, text] of [['step-2', 'Before'], ['step-4', 'After'], ['step-4', ' again']]) {
+      peer.emit({ content: { text, type: 'text' }, messageId, sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    }
+    peer.finishPrompt();
+    const events = await collect(run.events);
+    expect(events.filter(e => e.type === 'text_delta' || e.type === 'context_compacted').map(e => e.type))
+      .toEqual(['text_delta', 'context_compacted', 'text_delta', 'text_delta']);
+  });
+
+  it('recovers only missing search and task outputs from matching completed native calls', async () => {
+    const { run, peer } = await startPrompt('Search and list');
+    await installAntigravitySteps(path.join(vault, '.gemini', 'antigravity-cli'), 'session-new', [
+      { index: 0, type: 14 }, resultStep(1, 'old', 'search_web', 'Earlier turn'), { index: 2, type: 14 },
+      resultStep(3, 'web', 'search_web', 'Search result'), resultStep(4, 'task', 'manage_task', 'No tasks'),
+      resultStep(5, 'mismatch', 'manage_task', 'Unrelated result'), resultStep(6, 'provided', 'search_web', 'Old'),
+    ]);
+    for (const [toolCallId, name] of [
+      ['web', 'search_web'], ['task', 'manage_task'], ['mismatch', 'search_web'], ['old', 'search_web'], ['provided', 'search_web'],
+    ]) {
+      const call = { name, toolCallId, title: name, rawInput: {} };
+      peer.emit({ ...call, sessionUpdate: 'tool_call', status: 'in_progress' }, 'session-new');
+      peer.emit({ ...call, sessionUpdate: 'tool_call_update', status: 'completed',
+        ...(toolCallId === 'provided' ? { content: [{ type: 'content', content: { type: 'text', text: 'Live' } }] } : {}) }, 'session-new');
+    }
+    peer.finishPrompt();
+    const events = await collect(run.events);
+    expect(events.filter(e => e.type === 'tool_completed').map(e => e.content ?? '')).toEqual(['Search result', 'No tasks', '', '', 'Live']);
+  });
+
+  it('uses the native turn duration and summed ACP output including reasoning, even before transcript hydration', async () => {
+    const { run, peer } = await startPrompt('Read it');
+    peer.emit({ content: { text: 'Done', type: 'text' }, messageId: 'step-3', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    const start = testDate().getTime();
+    await installAntigravitySteps(path.join(vault, '.gemini', 'antigravity-cli'), 'session-new', [
+      promptStep(0, start), timedReply(3, start + 250, start + 4440, 84),
+    ]);
+    peer.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 160, thoughtTokens: 84, totalTokens: 1160 } });
+    expect((await collect(run.events)).at(-1)).toMatchObject({
+      type: 'turn_completed', turnStats: { outputTokens: 160, durationMs: 4440, reasoningTokens: 84, firstOutputMs: 250 },
+    });
+  });
+
+  it('keeps every model call of a turn, and of agy\'s own reply after it, in one reply forked at its latest step', async () => {
+    const session = await createSession();
+    const run = session.execute(request('Check the tests'));
+    const peer = await firstPeer();
+    await peer.waitForPrompts(1);
+    // agy 1.5.28 keys each model call's chunks by its transcript step.
+    peer.emit({ content: { text: 'Planning.', type: 'text' }, messageId: 'step-1', sessionUpdate: 'agent_thought_chunk' }, 'session-new');
+    peer.emit({ content: { text: 'Running them.', type: 'text' }, messageId: 'step-1', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    peer.emit({ content: { text: 'All pass.', type: 'text' }, messageId: 'step-3', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    peer.finishPrompt();
+    const events = await collect(run.events);
+    expect(events.filter(event => event.type === 'assistant_message_started')).toHaveLength(1);
+    expect(textOf(events)).toEqual(['Running them.', 'All pass.']);
+    // agy forks after the turn containing a step, so the latest one is the reply's fork point.
+    expect(events.at(-1)).toMatchObject({ nativeAssistantId: 'step-3', type: 'turn_completed' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const background = backgroundTurn(session);
+    peer.emit({ content: { text: 'The watcher fired.', type: 'text' }, messageId: 'step-5', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    peer.emit({ content: { text: 'Nothing changed.', type: 'text' }, messageId: 'step-7', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    peer.emit({ sessionUpdate: 'usage_update', size: 1_048_576, used: 9_000 }, 'session-new');
+    await background.reached('usage_updated');
+    await vi.advanceTimersByTimeAsync(1_000);
+    const backgroundEvents = await background.completed;
+    expect(backgroundEvents.filter(event => event.type === 'assistant_message_started')).toHaveLength(1);
+    expect(textOf(backgroundEvents)).toEqual(['The watcher fired.', 'Nothing changed.']);
+    expect(backgroundEvents.at(-1)).toMatchObject({ nativeAssistantId: 'step-7', type: 'background_turn_completed' });
+  });
+
+  /** A turn the `process`-th agy process ends with its reply chunk keyed by its transcript step, or without output. */
+  async function runTurn(
+    session: ProviderExecutionSession,
+    text: string,
+    reply?: { sessionId?: string; step: string },
+    process = 1,
+  ): Promise<ProviderExecutionEvent[]> {
+    const received = spawned[process - 1]?.prompts.length ?? 0;
+    const run = session.execute(request(text));
+    const peer = await spawnedProcess(process);
+    await peer.waitForPrompts(received + 1);
+    if (reply) {
+      peer.emit({ content: { text: 'OK', type: 'text' }, messageId: reply.step, sessionUpdate: 'agent_message_chunk' }, reply.sessionId ?? 'session-new');
+    }
+    peer.finishPrompt();
+    return collect(run.events);
+  }
+
+  /** agy echoes no prompt, so the accepted turn carries the id the run gave it. */
+  function promptId(events: readonly ProviderExecutionEvent[]): string | undefined {
+    const started = events.find(event => event.type === 'turn_started');
+    return started?.type === 'turn_started' ? started.nativeUserMessageId : undefined;
+  }
+
+  /** Steps 0 to `count - 1` of agy's transcript: prompts at even steps, replies at odd ones. */
+  function exchanges(count: number) {
+    return Array.from({ length: count }, (_, index) => (index % 2
+      ? transcriptSteps.reply(index, 'OK', testTime({ seconds: index }))
+      : transcriptSteps.user(index, `Prompt ${index}`, testTime({ seconds: index }))));
+  }
+
+  it('names each prompt by the step before it, which a rewind forks at, also after a turn without output', async () => {
+    const session = await createSession();
+    const first = await runTurn(session, 'Remember PLUM.', { step: 'step-1' });
+    const second = await runTurn(session, 'Remember MANGO.');
+    // agy recorded the second prompt though it streamed nothing; the next prompt's fork point is that prompt's step.
+    await writeTranscript('session-new', exchanges(3));
+    const third = await runTurn(session, 'Which words?');
+
+    expect([first, second, third].map(promptId)).toEqual(['after:start', 'after:step-1', 'after:step-2']);
+  });
+
+  it('names the first prompt after resuming by the latest step agy stored, or not at all without a transcript', async () => {
+    const session = await createSession({ resumeSeed: { providerSessionId: 'session-existing', providerState: {} } });
+    expect(promptId(await runTurn(session, 'Hello again', { sessionId: 'session-existing', step: 'step-1' }))).toBeUndefined();
+
+    const stored = await createSession({ resumeSeed: { providerSessionId: 'session-existing', providerState: {} } });
+    await writeTranscript('session-existing', exchanges(4));
+    expect(promptId(await runTurn(stored, 'Hello again', undefined, 2))).toBe('after:step-3');
+  });
+
+  it('rewinds a prompt by continuing in a native fork that ends before it, closing the abandoned session', async () => {
+    // Every agy process reads one native store.
+    const session = await createSession({}, peer => { peer.knownSessions.add('session-new').add('session-fork'); }, {}, host => {
+      const forker = new AntigravitySessionForker(host);
+      return { forkSession: (sourceSessionId, step) => forker.fork(sourceSessionId, step) };
+    });
+    await runTurn(session, 'Remember PLUM.', { step: 'step-1' });
+    const second = await runTurn(session, 'Remember MANGO.', { step: 'step-3' });
+    await writeTranscript('session-new', exchanges(4));
+    const [main] = spawned;
+
+    const result = await session.rewind(promptId(second)!, undefined, 'conversation');
+
+    expect(result).toEqual({ canRewind: true, sessionStrategy: 'preserve-provider-session' });
+    const forkRequests = spawned.flatMap(peer => peer.forkRequests);
+    expect(forkRequests.map(entry => [entry.sessionId, entry._meta])).toEqual([
+      ['session-new', { jetbrains: { air: { fork: { messageId: 'step-1' } } } }],
+    ]);
+    expect(main.closeRequests).toEqual(['session-new']);
+    expect(session.getSnapshot()).toMatchObject({
+      providerSessionId: 'session-fork', providerState: { inheritedHistory: [{ endStep: 2, sessionId: 'session-new' }] },
+    });
+    // The next prompt continues in the fork, still named by the step before it.
+    // agy's processes: the abandoned session's, the fork's, then the one resuming the fork.
+    const next = await runTurn(session, 'Remember KIWI.', { sessionId: 'session-fork', step: 'step-3' }, 3);
+    expect(spawned.at(-1)!.prompts.map(prompt => prompt.request.sessionId)).toEqual(['session-fork']);
+    expect(promptId(next)).toBe('after:step-1');
+  });
+
+  it('withdraws a prompt stopped before any output by forking before it', async () => {
+    const session = await createSession({}, peer => { peer.knownSessions.add('session-new').add('session-fork'); }, {}, host => {
+      const forker = new AntigravitySessionForker(host);
+      return { forkSession: (sourceSessionId, step) => forker.fork(sourceSessionId, step) };
+    });
+    await runTurn(session, 'Remember PLUM.', { step: 'step-1' });
+    const stopped = session.execute(request('Remember MANGO.'));
+    await spawned[0].waitForPrompts(2);
+    stopped.cancel();
+    const events = await collect(stopped.events);
+    expect(events.at(-1)?.type).toBe('cancelled');
+    // agy recorded the stopped prompt at step 2.
+    await writeTranscript('session-new', exchanges(3));
+
+    expect(await session.rewind(promptId(events)!, undefined, 'conversation'))
+      .toEqual({ canRewind: true, sessionStrategy: 'preserve-provider-session' });
+    expect(spawned.flatMap(peer => peer.forkRequests).map(entry => entry._meta)).toEqual([
+      { jetbrains: { air: { fork: { messageId: 'step-1' } } } },
+    ]);
+    expect(session.getSnapshot()).toMatchObject({
+      providerSessionId: 'session-fork', providerState: { inheritedHistory: [{ endStep: 2, sessionId: 'session-new' }] },
+    });
+  });
+
+  it('rewinds the first prompt by starting over, and refuses a rewind while agy is working', async () => {
+    const session = await createSession();
+    const first = await runTurn(session, 'Remember PLUM.', { step: 'step-1' });
+    expect(await session.rewind(promptId(first)!, undefined, 'conversation'))
+      .toEqual({ canRewind: true, resumeAtMessageId: null, sessionStrategy: 'checkpoint-resume' });
+
+    const run = session.execute(request('Keep going'));
+    await spawned[0].waitForPrompts(2);
+    expect(await session.rewind(promptId(first)!, undefined, 'conversation')).toMatchObject({ canRewind: false });
+    spawned[0].finishPrompt();
+    await collect(run.events);
   });
 
   it('holds idle release while a daemon command agy left running is alive', async () => {
@@ -521,10 +750,7 @@ describe('AntigravityExecutionSession', () => {
   });
 
   it('hides the context meter when agy reports no context usage', async () => {
-    const session = await createSession();
-    const run = session.execute(request('hello'));
-    const peer = await firstPeer();
-    await peer.waitForPrompts(1);
+    const { run, peer } = await startPrompt('hello');
     peer.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 900_000, outputTokens: 2, totalTokens: 900_002 } });
     const events = await collect(run.events);
 
@@ -537,10 +763,7 @@ describe('AntigravityExecutionSession', () => {
   });
 
   it('streams agy tool calls under their native names with normalized inputs and results', async () => {
-    const session = await createSession();
-    const run = session.execute(request('work'));
-    const peer = await firstPeer();
-    await peer.waitForPrompts(1);
+    const { run, peer } = await startPrompt('work');
     const tool = (toolCallId: string, name: string, args: Record<string, unknown>, kind: string, title: string) => ({
       args, kind, name, rawInput: args, sessionUpdate: 'tool_call', status: 'pending', title, toolCallId,
     });
@@ -555,6 +778,9 @@ describe('AntigravityExecutionSession', () => {
     peer.emit(tool('bash-2', 'run_command', { CommandLine: 'echo ok' }, 'execute', 'echo ok'), 'session-new');
     peer.emit({ rawOutput: { exit_code: 0, output: 'Command exited with code 0.\n\nCommand output:\nok\n' },
       sessionUpdate: 'tool_call_update', status: 'completed', toolCallId: 'bash-2' }, 'session-new');
+    peer.emit(tool('bash-3', 'run_command', { CommandLine: 'sleep 3 && false' }, 'execute', 'Fail later'), 'session-new');
+    peer.emit({ rawOutput: { output: 'Duration: 3s\nCommand exited with code 1.\n\nNo output from the command.', exit_code: 1 },
+      sessionUpdate: 'tool_call_update', status: 'completed', toolCallId: 'bash-3' }, 'session-new');
     // Captured agy 1.5.0 completions retain native name/input but carry no rawOutput or content.
     const outputlessTools = [
       tool('image-1', 'generate_image', { ImageName: 'blue_square', Prompt: 'A tiny solid blue square' }, 'other', 'Run generate_image'),
@@ -590,6 +816,7 @@ describe('AntigravityExecutionSession', () => {
       expect.objectContaining({ input: expect.objectContaining({ file_path: '/vault/a.md' }), name: 'Read', toolCallId: 'read-1' }),
       expect.objectContaining({ input: expect.objectContaining({ command: 'false' }), name: 'Bash', toolCallId: 'bash-1' }),
       expect.objectContaining({ input: expect.objectContaining({ command: 'echo ok' }), name: 'Bash', toolCallId: 'bash-2' }),
+      expect.objectContaining({ name: 'Bash', toolCallId: 'bash-3' }),
       expect.objectContaining({ input: expect.objectContaining({ prompt: 'A tiny solid blue square' }), name: 'GenerateImage', toolCallId: 'image-1' }),
       expect.objectContaining({ input: expect.objectContaining({ query: 'Obsidian callouts' }), name: 'WebSearch', toolCallId: 'web-1' }),
       expect.objectContaining({ input: expect.objectContaining({ TaskId: 'session-new/task-2' }), name: 'BashOutput', toolCallId: 'task-1' }),
@@ -609,6 +836,7 @@ describe('AntigravityExecutionSession', () => {
       ['read-1', '', false],
       ['bash-1', 'exit: 1\nboom', true],
       ['bash-2', 'ok', false],
+      ['bash-3', 'exit: 1', true],
       ['image-1', '', false],
       ['web-1', '', false],
       ['task-1', '', false],
@@ -697,6 +925,51 @@ describe('AntigravityExecutionSession', () => {
     expect(peer.prompts[0].appendsAtReceipt).toEqual(['Be exact.']);
     peer.finishPrompt();
     expect((await collect(run.events)).at(-1)?.type).toBe('turn_completed');
+  });
+
+  it('creates a fork on its first send in its own process, ending where its source ends by then', async () => {
+    const session = await createSession(
+      { resumeSeed: { providerState: {
+        forkSource: { resumeAt: 'step-1', sessionId: 'session-existing' },
+        inheritedHistory: [{ endStep: 2, sessionId: 'session-existing' }],
+      } } },
+      peer => { peer.knownSessions.add('session-existing'); },
+    );
+    // agy's own reply after the forked one, since the fork: no prompt between them, so the native fork keeps it.
+    await writeTranscript('session-existing', [...exchanges(2), transcriptSteps.reply(2, 'Also done.', testTime({ seconds: 2 }))]);
+    const run = session.execute(request('Continue from here'));
+    const peer = await firstPeer();
+    await peer.waitForPrompts(1);
+
+    expect(peer.forkRequests).toEqual([{
+      _meta: { jetbrains: { air: { fork: { messageId: 'step-1' } } } }, cwd: vault, mcpServers: [], sessionId: 'session-existing',
+    }]);
+    expect(peer.newRequests).toHaveLength(0);
+    expect(peer.resumeRequests.map(entry => [entry.sessionId, entry._meta])).toEqual([['session-fork', appendMeta('Be exact.')]]);
+    expect(peer.prompts[0].request.sessionId).toBe('session-fork');
+    peer.finishPrompt();
+    expect(promptId(await collect(run.events))).toBe('after:step-2');
+    expect(session.getSnapshot().providerSessionId).toBe('session-fork');
+    expect(session.getSnapshot().providerState).toEqual({ inheritedHistory: [{ endStep: 3, sessionId: 'session-existing' }] });
+  });
+
+  it('keeps a fork created on the first send when resuming it fails', async () => {
+    const session = await createSession(
+      { resumeSeed: { providerState: {
+        forkSource: { resumeAt: 'step-1', sessionId: 'session-existing' },
+        inheritedHistory: [{ endStep: 2, sessionId: 'session-existing' }],
+      } } },
+      peer => {
+        peer.knownSessions.add('session-existing');
+        peer.resumeGate = () => { throw new Error('Resume temporarily rejected'); };
+      },
+    );
+    const events = await collect(session.execute(request()).events);
+
+    expect(events.at(-1)).toMatchObject({ type: 'execution_error' });
+    expect(spawned[0].prompts).toHaveLength(0);
+    expect(session.getSnapshot().providerSessionId).toBe('session-fork');
+    expect(session.getSnapshot().providerState).not.toHaveProperty('forkSource');
   });
 
   it('resumes a native fork as its session, with its inherited context, and drops the fork id once bound', async () => {
@@ -1189,6 +1462,7 @@ describe('AntigravityExecutionSession', () => {
     peer.finishPrompt();
     await collect(first.events);
 
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const background = backgroundTurn(session);
     const write = { kind: 'edit', name: 'write_file', rawInput: {}, title: 'write_file', toolCallId: 'tool-1' };
     peer.emit({ ...write, sessionUpdate: 'tool_call', status: 'pending' }, 'session-new');
@@ -1199,6 +1473,8 @@ describe('AntigravityExecutionSession', () => {
     expect(peer.prompts).toHaveLength(1);
     expect(port.requestApproval).toHaveBeenCalledTimes(1);
     peer.emit({ ...write, sessionUpdate: 'tool_call_update', status: 'failed' }, 'session-new');
+    await background.reached('tool_completed');
+    await vi.advanceTimersByTimeAsync(1_000);
     await background.completed;
 
     await peer.waitForPrompts(2);
@@ -1485,13 +1761,16 @@ describe('AntigravityExecutionSession', () => {
 
   it('marks a completed /compact with a context boundary', async () => {
     const session = await createSession({ resumeSeed: { providerSessionId: 'session-existing', providerState: {} } });
+    vi.useFakeTimers({ toFake: ['Date'] });
     const run = session.execute(request('/compact keep the plan'));
     const peer = await firstPeer();
     await peer.waitForPrompts(1);
     // agy's report for a compaction measures the summarizing call over the old context.
     peer.emit({ sessionUpdate: 'usage_update', size: 1_048_576, used: 14_506 }, 'session-existing');
+    vi.advanceTimersByTime(1500);
     peer.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 2_780, outputTokens: 421, totalTokens: 14_506 } });
     const events = await collect(run.events);
+    expect(events.at(-1)).not.toHaveProperty('turnStats');
 
     expect(peer.prompts[0].request.prompt).toEqual([{ text: '/compact keep the plan', type: 'text' }]);
     expect(events.map(event => event.type).filter(type => type === 'context_compacted' || type === 'turn_completed'))
@@ -1515,6 +1794,7 @@ describe('AntigravityExecutionSession', () => {
 
   it('confirms a steer once agy hands the running turn to it, before the steer\'s output', async () => {
     const session = await createSession();
+    vi.useFakeTimers({ toFake: ['Date'] });
     const run = session.execute(request('first'));
     const peer = await firstPeer();
     await peer.waitForPrompts(1);
@@ -1522,8 +1802,10 @@ describe('AntigravityExecutionSession', () => {
     // agy echoes no steer; it answers the prompt the steer takes over.
     await expect(session.steer(request('also this'))).resolves.toBe(true);
     peer.emit({ content: { text: 'Done.', type: 'text' }, sessionUpdate: 'agent_message_chunk' }, 'session-new');
-    peer.finishPrompt();
+    vi.advanceTimersByTime(1500);
+    peer.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 13, totalTokens: 113 } });
     const events = await collect(run.events);
+    expect(events.at(-1)).not.toHaveProperty('turnStats');
 
     expect(peer.prompts.map(prompt => prompt.request.prompt)).toEqual([
       [{ text: 'first', type: 'text' }],
@@ -1535,6 +1817,21 @@ describe('AntigravityExecutionSession', () => {
     const types = events.map(event => event.type);
     expect(types.lastIndexOf('user_message_started')).toBeLessThan(types.indexOf('text_delta'));
     expect(events.filter(event => event.type === 'turn_completed')).toHaveLength(1);
+  });
+
+  it('names the prompt after a stopped steer by the steer\'s step, so a rewind keeps the steer', async () => {
+    const session = await createSession();
+    const run = session.execute(request('first'));
+    const peer = await firstPeer();
+    await peer.waitForPrompts(1);
+    peer.emit({ content: { text: 'Working.', type: 'text' }, messageId: 'step-1', sessionUpdate: 'agent_message_chunk' }, 'session-new');
+    await expect(session.steer(request('also this'))).resolves.toBe(true);
+    run.cancel();
+    await collect(run.events);
+    // agy recorded the steer at step 2 and stopped before any reply to it.
+    await writeTranscript('session-new', exchanges(3));
+
+    expect(promptId(await runTurn(session, 'next'))).toBe('after:step-2');
   });
 
   it('handles two overlapping steers with one terminal', async () => {

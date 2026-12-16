@@ -13,7 +13,7 @@ export interface TabActivationHost {
   readonly callbacks: TabManagerCallbacks;
   /** Assembles a restored tab's runtime on its ID without activating it. */
   assembleRestored(identity: TabIdentity): Promise<AssembledTabRuntime | null>;
-  ensureWorkspaceServices(tab: AssembledTabRuntime, providerId: ProviderId | null, reason: string): Promise<boolean>;
+  ensureWorkspaceServices(tab: AssembledTabRuntime, providerId: ProviderId | null): Promise<boolean>;
   /** Drops a shown tab's cached history when its native history changed elsewhere; null when nothing to check. */
   revalidateSession(tab: AssembledTabRuntime): Promise<void> | null;
 }
@@ -40,7 +40,7 @@ export class TabActivation {
     });
     this.#hydration = new TabHydration({
       isTabAlive: tab => membership.isTabAlive(tab),
-      ensureWorkspaceServices: (tab, providerId, reason) => host.ensureWorkspaceServices(tab, providerId, reason),
+      ensureWorkspaceServices: (tab, providerId) => host.ensureWorkspaceServices(tab, providerId),
       revalidateSession: tab => host.revalidateSession(tab),
       onRetry: (tab) => {
         if (membership.isTabAlive(tab)) void this.switchTo(tab.id);
@@ -133,8 +133,7 @@ export class TabActivation {
     const member = membership.getMember(tabId);
     if (!member) return;
     const previousTabId = membership.getActiveTabId();
-    let activeTabChangePublicationStarted = false;
-    let switchRolledBack = false;
+    let publication: 'pending' | 'publishing' | 'rolled-back' = 'pending';
     onActivationStarted?.(previousTabId);
 
     let tab = member.kind === 'assembled' ? member.runtime : null;
@@ -150,20 +149,22 @@ export class TabActivation {
 
       this.#activate(tab);
       if (callbacks.onActiveTabChanged) {
-        activeTabChangePublicationStarted = true;
+        publication = 'publishing';
         callbacks.onActiveTabChanged(previousTabId, tabId);
       }
 
       if (await this.#hydration.hydrateActivatedTab(tab) !== 'ready') return;
+      tab.session.runtime.peekModel?.scheduleReplyRead();
       try {
         callbacks.onTabSwitched?.(previousTabId, tabId);
       } catch {
         // Selection is committed; a completion observer cannot roll it back.
       }
     } catch (error) {
-      switchRolledBack = true;
+      const republish = publication === 'publishing';
+      publication = 'rolled-back';
       const rollbackErrors = tab
-        ? this.#restorePreviousTab(tab, previousTabId, activeTabChangePublicationStarted)
+        ? this.#restorePreviousTab(tab, previousTabId, republish)
         : [];
       if (rollbackErrors.length > 0) {
         throw new AggregateError(
@@ -175,7 +176,7 @@ export class TabActivation {
       throw error;
     } finally {
       if (
-        !switchRolledBack
+        publication !== 'rolled-back'
         && membership.getActiveTabId() === tabId
         && tab
         && membership.isTabAlive(tab)

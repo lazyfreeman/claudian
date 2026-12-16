@@ -6,7 +6,7 @@ import { Notice } from 'obsidian';
 
 import type { InlineEditService } from '@/core/auxiliary/InlineEditService';
 import type { CursorContext } from '@/core/prompt/editorContext';
-import type { InlineEditMode, InlineEditRequest } from '@/core/prompt/inlineEdit';
+import type { InlineEditRequest } from '@/core/prompt/inlineEdit';
 import { createCatalogCommandDiscoveryStore, discoverSessionlessCommands } from '@/core/providers/commands/catalogCommandDiscovery';
 import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
 import { getProviderSettingsSnapshotWithModel } from '@/core/providers/conversationModel';
@@ -37,7 +37,6 @@ import {
   SlashCommandSource,
 } from '@/shared/composer-dropdown';
 import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
-import { EffortSelector } from '@/shared/toolbar/EffortSelector';
 import { ModelSelector } from '@/shared/toolbar/ModelSelector';
 import { getProviderPickerModelOptions } from '@/shared/toolbar/providerPickerModelOptions';
 import { ToolbarMenuGroup } from '@/shared/toolbar/ToolbarMenu';
@@ -168,7 +167,19 @@ function getDiffBlockClass(type: DiffOp['type']): string {
   }
 }
 
-export type InlineEditDecision = 'accept' | 'edit' | 'reject';
+export type InlineEditDecision =
+  | { decision: 'accept'; editedText: string }
+  | { decision: 'reject' };
+
+type InlineEditOpening =
+  | { phase: 'starting'; releaseEditor: () => void }
+  | { phase: 'shown'; session: InlineEditSession }
+  | { phase: 'settled' };
+
+type InlineEditSource = { doc: Text; from: number; to: number } & (
+  | { mode: 'selection'; selectedText: string; startLine: number }
+  | { mode: 'cursor'; cursorContext: CursorContext }
+);
 
 /**
  * The edit under review; accepting writes its text over the source range. A selection's proposal
@@ -250,7 +261,7 @@ export class InlineEditModal {
     private readonly owner: InlineEditSessionOwner,
   ) {}
 
-  async openAndWait(): Promise<{ decision: InlineEditDecision; editedText?: string }> {
+  async openAndWait(): Promise<InlineEditDecision> {
     // Use the editor/view provided by Obsidian's editorCallback.
     // This avoids timing issues during leaf/view transitions (e.g., navigating via Search in the same tab).
     let editor = this.editor;
@@ -270,42 +281,38 @@ export class InlineEditModal {
     const sourceDoc = editorView.state.doc;
     const providerContext = resolveInlineEditProviderContext(this.host);
     return new Promise((resolve) => {
-      let settled = false;
-      let session: InlineEditSession | null = null;
-      let releaseOwner: (() => void) | null = null;
-      let releaseEditor: (() => void) | null = null;
-      const finish = (result: { decision: InlineEditDecision; editedText?: string }) => {
-        if (settled) return;
-        settled = true;
-        releaseEditor?.();
+      let opening: InlineEditOpening;
+      const finish = (result: InlineEditDecision) => {
+        if (opening.phase === 'settled') return;
+        if (opening.phase === 'starting') opening.releaseEditor();
+        opening = { phase: 'settled' };
         releaseOwner?.();
         resolve(result);
       };
       const close = () => {
         try {
-          session?.close();
+          if (opening.phase === 'shown') opening.session.close();
         } finally {
           finish({ decision: 'reject' });
         }
       };
-      releaseOwner = this.owner.claim(close);
+      const releaseOwner = this.owner.claim(close);
       if (!releaseOwner) {
-        finish({ decision: 'reject' });
+        resolve({ decision: 'reject' });
         return;
       }
-      releaseEditor = onInlineEditEditorDestroyed(editorView, close);
+      opening = { phase: 'starting', releaseEditor: onInlineEditEditorDestroyed(editorView, close) };
       void ProviderWorkspaceRegistry.ensureInitialized(
         this.host.providerHost,
         providerContext.providerId,
-        'inline-edit',
       ).then(() => {
-        if (settled) return;
+        if (opening.phase !== 'starting') return;
         if (editorView.state.doc !== sourceDoc) {
           new Notice(t('inlineEdit.stale'));
           close();
           return;
         }
-        session = new InlineEditSession(
+        const session = new InlineEditSession(
           this.app,
           this.host,
           this.component,
@@ -316,11 +323,11 @@ export class InlineEditModal {
           finish,
           providerContext,
         );
-        releaseEditor?.();
-        releaseEditor = null;
+        opening.releaseEditor();
+        opening = { phase: 'shown', session };
         session.show();
       }).catch(() => {
-        if (settled) return;
+        if (opening.phase === 'settled') return;
         new Notice(t('inlineEdit.initialProviderFailed', { provider: providerContext.providerId }));
         close();
       });
@@ -329,21 +336,11 @@ export class InlineEditModal {
 }
 
 export class InlineEditSession {
-  private inputEl: HTMLInputElement | null = null;
-  private spinnerEl: HTMLElement | null = null;
-  private modelToolbarEl: HTMLElement | null = null;
-  private agentReplyEl: HTMLElement | null = null;
-  private composerEl: HTMLElement | null = null;
-  private previewEl: HTMLElement | null = null;
+  // CodeMirror can remount the composer and the preview independently during one edit.
+  private preview: { container: HTMLElement; accept: HTMLButtonElement } | null = null;
   /** The agent's latest text reply and the instruction it answers, until a new proposal replaces it. */
   private reply: { instruction: string; markdown: string } | null = null;
-  private agentReplyRenderVersion = 0;
-  private selFrom = 0;
-  private selTo = 0;
-  private selectedText: string;
-  private startLine: number = 0; // 1-indexed
-  private mode: InlineEditMode;
-  private cursorContext: CursorContext | null = null;
+  private source: InlineEditSource;
   /** The service requests run on, and the provider it was started for. */
   #inlineEdit: { providerId: ProviderId; service: InlineEditService };
   /** Removes the session's key listeners, including the review's Enter/Escape handling once installed. */
@@ -355,20 +352,23 @@ export class InlineEditSession {
   private pickedProviderId: ProviderId;
   private inputResources: {
     container: HTMLElement;
+    inputEl: HTMLInputElement;
+    spinnerEl: HTMLElement;
+    modelToolbarEl: HTMLElement;
+    agentReplyEl: HTMLElement;
     dropdown: ComposerDropdownController;
-    effortSelector: EffortSelector;
     modelSelector: ModelSelector;
     menus: ToolbarMenuGroup;
+    bindProvider(providerId: ProviderId): void;
     dispose(): void;
   } | null = null;
   /** This edit's model and effort; undefined follows the provider's saved selection. */
   private modelOverride: string | undefined;
   private reasoningOverride: string | undefined;
+  private readonly effortReturnPoints = new Map<string, string>();
   private mentionDataProvider: VaultMentionDataProvider;
   private releaseMentionCacheEvents: (() => void) | null = null;
   private readonly previewScopes = new Map<HTMLElement, MarkdownRenderScope>();
-  /** The document the edit was computed against; CodeMirror documents are immutable. */
-  private sourceDoc: Text | null = null;
   #phase: InlineEditPhase = { name: 'editing', proposal: null };
 
   get #isSettled(): boolean {
@@ -378,8 +378,12 @@ export class InlineEditSession {
   get #proposal(): InlineEditProposal | null {
     return this.#phase.name === 'settled' ? null : this.#phase.proposal;
   }
+
+  private get inputEl(): HTMLInputElement | null {
+    return this.inputResources?.inputEl ?? null;
+  }
+
   private releaseEditorLifetime: (() => void) | null = null;
-  private editorDestroyed = false;
 
   constructor(
     private app: App,
@@ -389,7 +393,7 @@ export class InlineEditSession {
     private editor: Editor,
     editContext: InlineEditContext,
     private notePath: string,
-    private resolve: (result: { decision: InlineEditDecision; editedText?: string }) => void,
+    private resolve: (result: InlineEditDecision) => void,
     providerContext: InlineEditProviderContext,
   ) {
     const { modelOverride, providerId, reasoningOverride } = providerContext;
@@ -402,47 +406,37 @@ export class InlineEditSession {
         new Notice(t('inlineEdit.vaultFailed'));
       },
     });
-    this.mode = editContext.mode;
-    if (editContext.mode === 'cursor') {
-      this.cursorContext = editContext.cursorContext;
-      this.selectedText = '';
-    } else {
-      this.selectedText = editContext.selectedText;
-    }
-
-    this.#updatePositionsFromEditor();
+    this.source = this.#readSource(editContext);
   }
 
   getOwnerDocument(): Document {
     return this.editorView.dom.ownerDocument ?? window.document;
   }
 
-  #updatePositionsFromEditor() {
+  /** Keep immutable document, coordinates and text from the same editor snapshot. */
+  #readSource(context: InlineEditContext): InlineEditSource {
     const doc = this.editorView.state.doc;
-
-    if (this.mode === 'cursor') {
-      const ctx = this.cursorContext as CursorContext;
-      const line = doc.line(ctx.line + 1);
-      this.selFrom = line.from + ctx.column;
-      this.selTo = this.selFrom;
-    } else {
-      const from = this.editor.getCursor('from');
-      const to = this.editor.getCursor('to');
-      const fromLine = doc.line(from.line + 1);
-      const toLine = doc.line(to.line + 1);
-      this.selFrom = fromLine.from + from.ch;
-      this.selTo = toLine.from + to.ch;
-      this.selectedText = this.editor.getSelection() || this.selectedText;
-      this.startLine = from.line + 1; // 1-indexed
+    if (context.mode === 'cursor') {
+      const { cursorContext } = context;
+      const from = doc.line(cursorContext.line + 1).from + cursorContext.column;
+      return { mode: 'cursor', cursorContext, doc, from, to: from };
     }
-    this.sourceDoc = doc;
+    const from = this.editor.getCursor('from');
+    const to = this.editor.getCursor('to');
+    return {
+      mode: 'selection',
+      doc,
+      from: doc.line(from.line + 1).from + from.ch,
+      to: doc.line(to.line + 1).from + to.ch,
+      selectedText: this.editor.getSelection() || context.selectedText,
+      startLine: from.line + 1,
+    };
   }
 
   show() {
     this.releaseMentionCacheEvents ??= this.mentionDataProvider.register(this.app.vault);
     this.releaseEditorLifetime = onInlineEditEditorDestroyed(this.editorView, () => {
-      this.editorDestroyed = true;
-      this.close();
+      this.#close('editor-destroyed');
     });
     if (this.editorView.state.field(inlineEditField, false) === undefined) {
       this.editorView.dispatch({
@@ -452,7 +446,7 @@ export class InlineEditSession {
 
     this.#updateHighlight();
 
-    if (this.mode === 'selection') {
+    if (this.source.mode === 'selection') {
       this.#attachSelectionListeners();
     }
 
@@ -471,14 +465,14 @@ export class InlineEditSession {
 
   #updateHighlight() {
     const doc = this.editorView.state.doc;
-    const line = doc.lineAt(this.selFrom);
-    const isInbetween = this.mode === 'cursor' && this.cursorContext?.isInbetween;
+    const line = doc.lineAt(this.source.from);
+    const isInbetween = this.source.mode === 'cursor' && this.source.cursorContext.isInbetween;
 
     this.editorView.dispatch({
       effects: showInlineEdit.of({
-        inputPos: isInbetween ? this.selFrom : line.from,
-        selFrom: this.selFrom,
-        selTo: this.selTo,
+        inputPos: isInbetween ? this.source.from : line.from,
+        selFrom: this.source.from,
+        selTo: this.source.to,
         widget: this,
         isInbetween,
       }),
@@ -487,8 +481,8 @@ export class InlineEditSession {
   }
 
   #updateSelectionHighlight(): void {
-    if (this.mode === 'selection' && this.selFrom !== this.selTo) {
-      showSelectionHighlight(this.editorView, this.selFrom, this.selTo);
+    if (this.source.mode === 'selection' && this.source.from !== this.source.to) {
+      showSelectionHighlight(this.editorView, this.source.from, this.source.to);
     } else {
       hideSelectionHighlight(this.editorView);
     }
@@ -501,12 +495,12 @@ export class InlineEditSession {
       if (target && this.inputEl && (target === this.inputEl || this.inputEl.contains(target))) {
         return;
       }
-      const prevFrom = this.selFrom;
-      const prevTo = this.selTo;
+      const prevFrom = this.source.from;
+      const prevTo = this.source.to;
       const newSelection = this.editor.getSelection();
       if (newSelection && newSelection.length > 0) {
-        this.#updatePositionsFromEditor();
-        if (prevFrom !== this.selFrom || prevTo !== this.selTo) {
+        this.source = this.#readSource(this.source);
+        if (prevFrom !== this.source.from || prevTo !== this.source.to) {
           this.#updateHighlight();
         }
       }
@@ -518,29 +512,20 @@ export class InlineEditSession {
   destroyInputDOM(container: HTMLElement): void {
     if (this.inputResources?.container !== container) return;
     this.releasePreviews(container);
-    this.instructionDraft = this.inputEl?.value ?? this.instructionDraft;
-    this.inputResources.dispose();
+    const resources = this.inputResources;
+    this.instructionDraft = resources.inputEl.value;
     this.inputResources = null;
-    this.agentReplyRenderVersion += 1;
-    this.inputEl = null;
-    this.spinnerEl = null;
-    this.modelToolbarEl = null;
-    this.agentReplyEl = null;
-    if (this.composerEl === container) this.composerEl = null;
+    resources.dispose();
   }
 
   createInputDOM(): HTMLElement {
     if (this.inputResources) this.destroyInputDOM(this.inputResources.container);
     const ownerDocument = this.getOwnerDocument();
-    const container = createDiv({
-      cls: 'claudian-inline-input-container',
-      attr: { 'data-provider': this.#inlineEdit.providerId },
-    });
-    this.composerEl = container;
+    const container = createDiv({ cls: 'claudian-inline-input-container' });
 
     // The widget root only spaces the card: Obsidian zeroes editor widget margins.
     const cardEl = container.createDiv({ cls: 'claudian-inline-composer' });
-    this.agentReplyEl = cardEl.createDiv({ cls: 'claudian-inline-agent-reply claudian-hidden' });
+    const agentReplyEl = cardEl.createDiv({ cls: 'claudian-inline-agent-reply claudian-hidden' });
 
     const inputWrap = cardEl.createDiv({ cls: 'claudian-inline-input-wrap' });
 
@@ -548,42 +533,46 @@ export class InlineEditSession {
       cls: 'claudian-inline-input',
       attr: {
         type: 'text',
-        'aria-label': this.mode === 'cursor' ? t('inlineEdit.insertLabel') : t('inlineEdit.editLabel'),
+        'aria-label': this.source.mode === 'cursor' ? t('inlineEdit.insertLabel') : t('inlineEdit.editLabel'),
         placeholder: this.inputPlaceholder
-          ?? (this.mode === 'cursor' ? t('inlineEdit.insertPlaceholder') : t('inlineEdit.editPlaceholder')),
+          ?? (this.source.mode === 'cursor' ? t('inlineEdit.insertPlaceholder') : t('inlineEdit.editPlaceholder')),
         spellcheck: 'false',
       },
     });
-    this.inputEl = inputEl;
     inputEl.value = this.instructionDraft;
 
-    this.spinnerEl = inputWrap.createDiv({ cls: 'claudian-inline-spinner claudian-hidden' });
-    this.modelToolbarEl = inputWrap.createDiv({ cls: 'claudian-input-toolbar claudian-inline-model-toolbar' });
+    const spinnerEl = inputWrap.createDiv({ cls: 'claudian-inline-spinner claudian-hidden' });
+    const modelToolbarEl = inputWrap.createDiv({ cls: 'claudian-input-toolbar claudian-inline-model-toolbar' });
     const menus = new ToolbarMenuGroup();
     // Obsidian clips editor widgets, so the open model menu floats in a layer outside the editor.
-    const menuLayer = ownerDocument.body.createDiv({
-      cls: 'claudian-inline-menu-layer',
-      attr: { 'data-provider': this.#inlineEdit.providerId },
-    });
-    const modelSelector = new ModelSelector(this.modelToolbarEl, this.#modelPickerCallbacks(), menus, menuLayer);
-    const effortSelector = new EffortSelector(modelSelector, this.#modelPickerCallbacks());
-    this.#showGenerating(this.#phase.name === 'generating');
+    const menuLayer = ownerDocument.body.createDiv({ cls: 'claudian-inline-menu-layer' });
+    const modelSelector = new ModelSelector(modelToolbarEl, this.#modelPickerCallbacks(), menus, menuLayer);
 
     // The composer's commands and brand belong to the provider requests run on.
-    const commandProviderId = this.#inlineEdit.providerId;
-    const inlineCatalog = ProviderWorkspaceRegistry.getCommandCatalog(commandProviderId);
-    const discovery = inlineCatalog
-      ? createCatalogCommandDiscoveryStore(inlineCatalog, discoverSessionlessCommands(this.host.providerHost, commandProviderId))
-      : null;
     const slashSource = new SlashCommandSource({
       includeBuiltIns: false,
-      providerId: commandProviderId,
       hiddenCommands: getHiddenCommandSet(this.host.settings),
-      ...(inlineCatalog && discovery ? {
-        providerConfig: inlineCatalog.getDropdownConfig(),
-        providerDiscovery: discovery,
-      } : {}),
     });
+    let discovery: ReturnType<typeof createCatalogCommandDiscoveryStore> | null = null;
+    const bindProvider = (providerId: ProviderId) => {
+      container.dataset.provider = menuLayer.dataset.provider = providerId;
+      slashSource.clearProviderCatalog();
+      discovery?.invalidate();
+      const catalog = ProviderWorkspaceRegistry.getIfInitialized(providerId)?.commandCatalog;
+      if (catalog) {
+        const { providerHost } = this.host;
+        discovery = createCatalogCommandDiscoveryStore(
+          catalog,
+          discoverSessionlessCommands(providerHost, providerId),
+          () => providerHost.executionLifecycleRegistry.getProviderCacheKey(providerId),
+        );
+        slashSource.setProviderCatalog(catalog.getDropdownConfig(), discovery);
+      } else {
+        discovery = null;
+        slashSource.setProviderId(providerId);
+      }
+    };
+    bindProvider(this.#inlineEdit.providerId);
     const mentionSource = new MentionSource({
       // Inline Edit resolves @mentions at send time from input text.
       getCachedVaultFolders: () => this.mentionDataProvider.getCachedVaultFolders(),
@@ -610,10 +599,14 @@ export class InlineEditSession {
     }, 50);
     this.inputResources = {
       container,
+      inputEl,
+      modelToolbarEl,
+      spinnerEl,
+      agentReplyEl,
       dropdown,
-      effortSelector,
       modelSelector,
       menus,
+      bindProvider,
       dispose: () => {
         window.clearTimeout(focusTimer);
         menus.destroy();
@@ -626,12 +619,14 @@ export class InlineEditSession {
         discovery?.invalidate();
       },
     };
+    this.#refreshControls();
     if (this.reply) this.#showAgentReply();
     return container;
   }
 
   #modelPickerCallbacks(): ModelPickerCallbacks {
     return {
+      getEffortReturnPoints: () => this.effortReturnPoints,
       getSettings: () => this.#getModelPickerSettings(),
       getUIConfig: () => this.#getModelPickerUIConfig(),
       getCapabilities: () => ProviderRegistry.getCapabilities(this.pickedProviderId),
@@ -670,11 +665,7 @@ export class InlineEditSession {
 
   /** The chip shows a pick at once; saving it as the inline default does not hold it back. */
   #showPick(): void {
-    const resources = this.inputResources;
-    if (!resources) return;
-    resources.modelSelector.updateDisplay();
-    resources.modelSelector.renderOptions();
-    resources.effortSelector.updateDisplay();
+    this.inputResources?.modelSelector.updateDisplay();
   }
 
   /** Until a request starts a conversation, the picker offers every enabled provider's models. */
@@ -710,12 +701,12 @@ export class InlineEditSession {
       // Metadata is opportunistic; the request still runs with the efforts already known.
       return;
     }
-    if (!this.#isSettled) this.inputResources?.effortSelector.updateDisplay();
+    if (!this.#isSettled) this.inputResources?.modelSelector.updateDisplay();
   }
 
   /**
-   * Moves requests onto the chip's provider, starting it first, and rebuilds the composer for its
-   * commands and brand. Follows the chip if it changes meanwhile; false when the provider cannot start.
+   * Switch commands and branding in place so provider startup keeps the open picker and focus.
+   * Follows the chip if it changes meanwhile; false when the provider cannot start.
    */
   async #runPickedProvider(): Promise<boolean> {
     const providerId = this.pickedProviderId;
@@ -728,14 +719,14 @@ export class InlineEditSession {
     if (providerId !== this.#inlineEdit.providerId) {
       this.#inlineEdit.service.end();
       this.#inlineEdit = { providerId, service: ProviderRegistry.createInlineEditService(this.host.providerHost, providerId) };
-      this.#render();
+      this.inputResources?.bindProvider(providerId);
     }
     return true;
   }
 
   async #startProvider(providerId: ProviderId): Promise<boolean> {
     try {
-      await ProviderWorkspaceRegistry.ensureInitialized(this.host.providerHost, providerId, 'inline-edit');
+      await ProviderWorkspaceRegistry.ensureInitialized(this.host.providerHost, providerId);
       return true;
     } catch {
       if (!this.#isSettled && providerId === this.pickedProviderId) {
@@ -779,16 +770,20 @@ export class InlineEditSession {
   }
 
   /** While a request runs, a spinner takes the model chip's place. */
-  #showGenerating(generating: boolean): void {
-    if (this.inputEl) this.inputEl.disabled = generating;
-    if (generating) this.inputResources?.menus.closeOpenMenu();
-    this.spinnerEl?.toggleClass('claudian-hidden', !generating);
-    this.modelToolbarEl?.toggleClass('claudian-hidden', generating);
+  #refreshControls(): void {
+    if (this.preview) this.preview.accept.disabled = !this.#reviewableProposal;
+    const generating = this.#phase.name === 'generating';
+    if (!this.inputResources) return;
+    const { inputEl, menus, spinnerEl, modelToolbarEl } = this.inputResources;
+    inputEl.disabled = generating;
+    if (generating) menus.closeOpenMenu();
+    spinnerEl.toggleClass('claudian-hidden', !generating);
+    modelToolbarEl.toggleClass('claudian-hidden', generating);
   }
 
   destroyDiffPreviewDOM(container: HTMLElement): void {
     this.releasePreviews(container);
-    if (this.previewEl === container) this.previewEl = null;
+    if (this.preview?.container === container) this.preview = null;
   }
 
   private releasePreviews(container?: HTMLElement): void {
@@ -801,7 +796,6 @@ export class InlineEditSession {
 
   createDiffPreviewDOM(diffOps: DiffOp[]): HTMLElement {
     const previewEl = createDiv({ cls: 'claudian-inline-diff-preview' });
-    this.previewEl = previewEl;
 
     const bodyEl = previewEl.createDiv({ cls: 'claudian-inline-diff-preview-body markdown-rendered' });
 
@@ -815,7 +809,9 @@ export class InlineEditSession {
     if (added > 0) statsEl.createSpan({ cls: 'claudian-inline-diff-stat-ins', text: `+${added}` });
     statsEl.createSpan({ text: t(removed + added === 1 ? 'inlineEdit.lineOne' : 'inlineEdit.lineOther') });
     actionsEl.appendChild(this.#createPreviewActionButton(t('inlineEdit.reject'), 'reject', 'Esc', () => this.reject()));
-    actionsEl.appendChild(this.#createPreviewActionButton(t('inlineEdit.accept'), 'accept', '↵', () => this.accept()));
+    const accept = actionsEl.appendChild(this.#createPreviewActionButton(t('inlineEdit.accept'), 'accept', '↵', () => this.accept()));
+    this.preview = { container: previewEl, accept };
+    accept.disabled = !this.#reviewableProposal;
 
     void this.#renderMarkdownDiffPreview(bodyEl, diffOps);
     return previewEl;
@@ -869,7 +865,7 @@ export class InlineEditSession {
     container.empty();
     const rendered = new Map<DiffOp['type'], HTMLElement>();
     for (const document of buildMarkdownDiffDocuments(diffOps)) {
-      if (this.#isSettled || !this.previewEl?.contains(container)) return;
+      if (this.#isSettled || !this.preview?.container.contains(container)) return;
       if (!document.markdown) continue;
 
       const opEl = container.createDiv({ cls: `claudian-diff-block ${getDiffBlockClass(document.type)}` });
@@ -877,15 +873,15 @@ export class InlineEditSession {
       rendered.set(document.type, opEl);
     }
     const deleted = rendered.get('delete'), inserted = rendered.get('insert');
-    if (deleted && inserted && !this.#isSettled && this.previewEl?.contains(container)) {
+    if (deleted && inserted && !this.#isSettled && this.preview?.container.contains(container)) {
       highlightRenderedTextChanges(deleted, inserted);
     }
   }
 
   private async generate(): Promise<void> {
-    if (this.#phase.name !== 'editing' || !this.inputEl || !this.spinnerEl) return;
+    if (this.#phase.name !== 'editing' || !this.inputResources) return;
     const { proposal } = this.#phase;
-    const userMessage = this.inputEl.value.trim();
+    const userMessage = this.inputResources.inputEl.value.trim();
     if (!userMessage) return;
     if (!this.#isSourceUnchanged()) {
       this.#rejectStaleSource();
@@ -895,7 +891,7 @@ export class InlineEditSession {
 
     this.#removeSelectionListeners();
 
-    this.#showGenerating(true);
+    this.#refreshControls();
 
     let result;
     try {
@@ -904,7 +900,11 @@ export class InlineEditSession {
       if (this.#isSettled) return;
       if (!running) {
         // Its start failed with a notice; the instruction stays for a retry.
-        if (this.mode === 'selection' && !proposal) this.#attachSelectionListeners();
+        if (this.source.mode === 'selection' && !proposal) this.#attachSelectionListeners();
+        return;
+      }
+      if (!this.#isSourceUnchanged()) {
+        this.#rejectStaleSource();
         return;
       }
       // Slash commands stay in the instruction for the provider to handle.
@@ -923,7 +923,7 @@ export class InlineEditSession {
     } finally {
       if (!this.#isSettled) {
         this.#phase = { name: 'editing', proposal };
-        this.#showGenerating(false);
+        this.#refreshControls();
       }
     }
 
@@ -935,38 +935,35 @@ export class InlineEditSession {
       return;
     }
 
-    if (result.success) {
-      const proposedText = result.editedText ?? result.insertedText;
-      if (proposedText !== undefined) {
-        // The mode, not the wrapper the model chose, decides what accepting does: a selection is
-        // replaced and a cursor receives an insertion, so the preview must show exactly that.
-        if (this.mode === 'cursor') {
-          const text = normalizeInsertionText(proposedText);
-          this.#showProposal({ text, diffOps: [{ type: 'insert', text }] });
-        } else {
-          this.#showProposal({
-            text: proposedText,
-            diffOps: computeMarkdownDiff(this.selectedText, proposedText),
-          });
-        }
-      } else if (result.clarification) {
-        this.#showReply(userMessage, result.clarification);
-      } else {
-        this.#handleError(t('inlineEdit.noResponseFallback'));
-      }
-    } else {
+    if (!result.success) {
       this.#handleError(result.error || t('inlineEdit.retryFallback'));
+      return;
+    }
+    if ('clarification' in result) {
+      this.#showReply(userMessage, result.clarification);
+      return;
+    }
+    // The source mode determines whether accepting inserts or replaces, regardless of the model wrapper.
+    const proposedText = 'editedText' in result ? result.editedText : result.insertedText;
+    if (this.source.mode === 'cursor') {
+      const text = normalizeInsertionText(proposedText);
+      this.#showProposal({ text, diffOps: [{ type: 'insert', text }] });
+    } else {
+      this.#showProposal({
+        text: proposedText,
+        diffOps: computeMarkdownDiff(this.source.selectedText, proposedText),
+      });
     }
   }
 
   #buildRequest(instruction: string): InlineEditRequest {
     const contextFiles = resolveContextFiles(instruction, () => this.mentionDataProvider.getCachedVaultFiles());
-    if (this.mode === 'cursor') {
+    if (this.source.mode === 'cursor') {
       return {
         mode: 'cursor',
         instruction,
         notePath: this.notePath,
-        cursorContext: this.cursorContext as CursorContext,
+        cursorContext: this.source.cursorContext,
         contextFiles,
       };
     }
@@ -974,9 +971,9 @@ export class InlineEditSession {
       mode: 'selection',
       instruction,
       notePath: this.notePath,
-      selectedText: this.selectedText,
-      startLine: this.startLine,
-      lineCount: this.selectedText.split(/\r?\n/).length,
+      selectedText: this.source.selectedText,
+      startLine: this.source.startLine,
+      lineCount: this.source.selectedText.split(/\r?\n/).length,
       contextFiles,
     };
   }
@@ -1010,15 +1007,14 @@ export class InlineEditSession {
 
   /** Shows the reply under the instruction it answers; a slower earlier render never overwrites it. */
   #showAgentReply(): void {
-    const replyEl = this.agentReplyEl;
+    const replyEl = this.inputResources?.agentReplyEl;
     const reply = this.reply;
     if (!replyEl || !reply) return;
-    const renderVersion = ++this.agentReplyRenderVersion;
     const renderedEl = createDiv();
     replyEl.removeClass('claudian-hidden');
     replyEl.empty();
     void this.#renderMarkdownPreview(renderedEl, reply.markdown, replyEl).then(() => {
-      if (renderVersion !== this.agentReplyRenderVersion || replyEl !== this.agentReplyEl) return;
+      if (reply !== this.reply || replyEl !== this.inputResources?.agentReplyEl) return;
       const instructionEl = createEl('p', { cls: 'claudian-inline-reply-instruction', text: reply.instruction });
       replyEl.replaceChildren(instructionEl, ...Array.from(renderedEl.childNodes));
     });
@@ -1034,9 +1030,9 @@ export class InlineEditSession {
     hideSelectionHighlight(this.editorView);
     this.editorView.dispatch({
       effects: showReview.of({
-        hidden: this.mode === 'selection' ? { from: this.selFrom, to: this.selTo } : null,
+        hidden: this.source.mode === 'selection' ? { from: this.source.from, to: this.source.to } : null,
         diffOps: proposal.diffOps,
-        previewPos: this.editorView.state.doc.lineAt(this.selFrom).from,
+        previewPos: this.editorView.state.doc.lineAt(this.source.from).from,
         widget: this,
       }),
     });
@@ -1049,7 +1045,7 @@ export class InlineEditSession {
     this.inputEl.placeholder = errorMessage;
     // Until a proposal or a conversation pins the source, the edit follows the selection again.
     if (!this.#proposal && !this.#inlineEdit.service.isConversing) {
-      this.#updatePositionsFromEditor();
+      this.source = this.#readSource(this.source);
       this.#updateHighlight();
       this.#attachSelectionListeners();
     }
@@ -1067,15 +1063,17 @@ export class InlineEditSession {
     const onKeydown = (e: KeyboardEvent) => {
       if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape') || !this.isKeyboardEventInContext(e)) return;
       const target = e.target as Node;
-      const inComposer = this.composerEl?.contains(target) === true;
+      const inComposer = this.inputResources?.container.contains(target) === true;
       const modEnter = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
-      // Preview controls keep their native Enter activation.
-      if ((inComposer && !modEnter) || (e.key === 'Enter' && !modEnter && this.previewEl?.contains(target))) return;
+      // Only enabled controls keep native Enter activation. A disabled Accept must not pass it to the editor.
+      const previewControl = this.preview?.container.contains(target)
+        && !(this.preview.accept.contains(target) && this.preview.accept.disabled);
+      if ((inComposer && !modEnter) || (e.key === 'Enter' && !modEnter && previewControl)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') this.reject();
       // While a follow-up runs, Enter neither accepts the proposal it may replace nor edits the source.
-      else if (this.#phase.name === 'editing') this.accept();
+      else this.accept();
     };
     keyTarget.addEventListener('keydown', onKeydown, true);
     this.releaseKeyHandler = () => {
@@ -1084,33 +1082,29 @@ export class InlineEditSession {
     };
   }
 
+  get #reviewableProposal(): InlineEditProposal | null {
+    return this.#phase.name === 'editing' ? this.#phase.proposal : null;
+  }
+
   accept() {
-    if (this.#isSettled) {
+    const proposal = this.#reviewableProposal;
+    if (!proposal) return;
+    if (!this.#isSourceUnchanged()) {
+      this.#rejectStaleSource();
       return;
     }
-    const textToInsert = this.#proposal?.text ?? null;
-    if (textToInsert !== null) {
-      if (!this.#isSourceUnchanged()) {
-        this.#rejectStaleSource();
-        return;
-      }
-      // Convert CM6 positions back to Obsidian Editor positions
-      const doc = this.editorView.state.doc;
-      const fromLine = doc.lineAt(this.selFrom);
-      const toLine = doc.lineAt(this.selTo);
-      const from = { line: fromLine.number - 1, ch: this.selFrom - fromLine.from };
-      const to = { line: toLine.number - 1, ch: this.selTo - toLine.from };
+    // Convert CM6 positions back to Obsidian Editor positions
+    const doc = this.editorView.state.doc;
+    const fromLine = doc.lineAt(this.source.from);
+    const toLine = doc.lineAt(this.source.to);
+    const from = { line: fromLine.number - 1, ch: this.source.from - fromLine.from };
+    const to = { line: toLine.number - 1, ch: this.source.to - toLine.from };
 
-      this.#phase = { name: 'settled' };
-      this.cleanup();
-      this.editor.replaceRange(textToInsert, from, to);
-      this.#focusEditor();
-      this.resolve({ decision: 'accept', editedText: textToInsert });
-    } else {
-      this.#phase = { name: 'settled' };
-      this.cleanup();
-      this.resolve({ decision: 'reject' });
-    }
+    this.#phase = { name: 'settled' };
+    this.cleanup();
+    this.editor.replaceRange(proposal.text, from, to);
+    this.#focusEditor();
+    this.resolve({ decision: 'accept', editedText: proposal.text });
   }
 
   reject() {
@@ -1126,9 +1120,13 @@ export class InlineEditSession {
 
   /** Ends ownership without restoring selection or stealing focus during teardown. */
   close(): void {
+    this.#close('owner-closed');
+  }
+
+  #close(reason: 'owner-closed' | 'editor-destroyed'): void {
     if (this.#isSettled) return;
     this.#phase = { name: 'settled' };
-    this.cleanup();
+    this.cleanup({ editorDestroyed: reason === 'editor-destroyed' });
     this.resolve({ decision: 'reject' });
   }
 
@@ -1140,7 +1138,7 @@ export class InlineEditSession {
     }
   }
 
-  private cleanup(options?: { keepSelectionHighlight?: boolean }) {
+  private cleanup(options?: { keepSelectionHighlight?: boolean; editorDestroyed?: boolean }) {
     this.releaseMentionCacheEvents?.();
     this.releaseMentionCacheEvents = null;
     this.releasePreviews();
@@ -1152,7 +1150,7 @@ export class InlineEditSession {
     this.releaseKeyHandler = null;
     if (this.inputResources) this.destroyInputDOM(this.inputResources.container);
 
-    if (this.editorDestroyed) return;
+    if (options?.editorDestroyed) return;
     this.editorView.dispatch({
       effects: hideInlineEdit.of(null),
     });
@@ -1162,14 +1160,14 @@ export class InlineEditSession {
   }
 
   #restoreSelectionHighlight(): void {
-    if (this.mode !== 'selection' || this.selFrom === this.selTo) {
+    if (this.source.mode !== 'selection' || this.source.from === this.source.to) {
       return;
     }
-    showSelectionHighlight(this.editorView, this.selFrom, this.selTo);
+    showSelectionHighlight(this.editorView, this.source.from, this.source.to);
   }
 
   #isSourceUnchanged(): boolean {
-    return this.editorView.state.doc === this.sourceDoc;
+    return this.editorView.state.doc === this.source.doc;
   }
 
   #rejectStaleSource(): void {
@@ -1190,8 +1188,8 @@ export class InlineEditSession {
       return false;
     }
     return target === this.getOwnerDocument().body
-      || this.composerEl?.contains(target) === true
-      || this.previewEl?.contains(target) === true
+      || this.inputResources?.container.contains(target) === true
+      || this.preview?.container.contains(target) === true
       || target === this.editorView.dom
       || this.editorView.dom.contains(target);
   }

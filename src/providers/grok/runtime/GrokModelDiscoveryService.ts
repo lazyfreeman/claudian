@@ -12,7 +12,6 @@ import {
 } from '@/core/process/windowsCmdShim';
 
 import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
-import type { ProviderTransitionOwnerContext } from '../../../core/providers/types';
 import { decodeGrokConfig } from '../config';
 import {
   type GrokDiscoveredModel,
@@ -65,10 +64,7 @@ export type GrokModelCatalogDiscoveryResult =
   };
 
 export interface GrokModelDiscoveryServiceLike {
-  discoverCatalog(
-    signal?: AbortSignal,
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<GrokModelCatalogDiscoveryResult>;
+  discoverCatalog(signal?: AbortSignal): Promise<GrokModelCatalogDiscoveryResult>;
 }
 
 export interface GrokModelDiscoveryServiceOptions {
@@ -154,16 +150,13 @@ export class GrokModelDiscoveryService implements GrokModelDiscoveryServiceLike 
     this.probe = options.probe ?? new GrokModelCatalogProbe();
   }
 
-  async discoverCatalog(
-    signal?: AbortSignal,
-    ownerContext?: ProviderTransitionOwnerContext,
-  ): Promise<GrokModelCatalogDiscoveryResult> {
+  async discoverCatalog(signal?: AbortSignal): Promise<GrokModelCatalogDiscoveryResult> {
     if (!decodeGrokConfig(this.host.config, this.host.selection).enabled) {
       return { kind: 'skipped', reason: 'provider-disabled' };
     }
 
     try {
-      const context = await this.#resolveCommandContext(ownerContext);
+      const context = await this.#resolveCommandContext();
       const fingerprint = await this.#resolveFingerprint(context, signal);
       try {
         const launch = buildTargetLaunchSpec({ ...context, args: ['agent', '--no-leader', 'stdio'] });
@@ -235,10 +228,8 @@ export class GrokModelDiscoveryService implements GrokModelDiscoveryServiceLike 
     }
   }
 
-  async #resolveCommandContext(
-    ownerContext?: ProviderTransitionOwnerContext,
-  ): Promise<GrokResolvedCatalogCommandContext> {
-    const context = await resolveGrokExecutionContext(this.host, undefined, ownerContext);
+  async #resolveCommandContext(): Promise<GrokResolvedCatalogCommandContext> {
+    const context = await resolveGrokExecutionContext(this.host);
     return { ...context, environmentKeys: Object.keys(parseEnvironmentVariables(this.host.environmentText)) };
   }
 
@@ -288,47 +279,39 @@ export class SpawnGrokCatalogCommandRunner implements GrokCatalogCommandRunner {
         windowsHide: true,
         windowsVerbatimArguments: request.windowsVerbatimArguments,
       });
-      const chunks: Buffer[] = [];
-      let byteLength = 0;
-      let settled = false;
+      let output: { chunks: Buffer[]; byteLength: number } | null = { chunks: [], byteLength: 0 };
 
       const finish = (result: GrokCatalogCommandResult): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
+        if (!output) return;
+        output = null;
         window.clearTimeout(timeout);
         request.signal?.removeEventListener('abort', onAbort);
+        if (result.termination && result.termination !== 'error') {
+          terminateSpawnedProcess(proc, 'SIGKILL', spawn, spawnSpec);
+        }
         resolve(result);
       };
-      const terminate = (): void => {
-        terminateSpawnedProcess(proc, 'SIGKILL', spawn, spawnSpec);
-      };
-      const onAbort = (): void => {
-        terminate();
-        finish({ exitCode: null, stdout: '', termination: 'abort' });
-      };
+      const onAbort = (): void => finish({ exitCode: null, stdout: '', termination: 'abort' });
       const timeout = window.setTimeout(() => {
-        terminate();
         finish({ exitCode: null, stdout: '', termination: 'timeout' });
       }, request.timeoutMs);
 
       request.signal?.addEventListener('abort', onAbort, { once: true });
       proc.stdout.on('data', (chunk: Buffer | string) => {
+        if (!output) return;
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        byteLength += buffer.byteLength;
-        if (byteLength > MAX_STDOUT_BYTES) {
-          terminate();
+        output.byteLength += buffer.byteLength;
+        if (output.byteLength > MAX_STDOUT_BYTES) {
           finish({ exitCode: null, stdout: '', termination: 'output-limit' });
           return;
         }
-        chunks.push(buffer);
+        output.chunks.push(buffer);
       });
       proc.once('error', () => {
         finish({ exitCode: null, stdout: '', termination: 'error' });
       });
       proc.once('close', (exitCode) => {
-        finish({ exitCode, stdout: Buffer.concat(chunks).toString('utf8') });
+        if (output) finish({ exitCode, stdout: Buffer.concat(output.chunks, output.byteLength).toString('utf8') });
       });
     });
   }
