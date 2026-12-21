@@ -2,10 +2,14 @@ import type { SessionToolSendStatus } from '@/core/session-tools/sessionToolSpec
 import type { AskUserAnswers, ClaudianSettings } from '@/core/types';
 import type { PendingInteractionSnapshot } from '@/features/chat/interactions/SessionInteractions';
 import type {
+  ClientCreatedSession,
+  ClientCreateSessionOptions,
   ClientSendOptions,
   ClientSessionList,
+  ClientSessionOptions,
   SessionMessagingService,
 } from '@/features/chat/session-messaging/SessionMessagingService';
+import type { OpenDraftOptions, ResolvedDraftOptions } from '@/features/chat/session-messaging/sessionOptionResolution';
 import type { SessionSignal } from '@/features/chat/sessions/ChatSessionRuntime';
 import type { ResponseProgress } from '@/features/chat/state/types';
 
@@ -41,6 +45,12 @@ export interface ClaudianAPI {
   getActiveSessionId(): string | null;
   /** Sessions most recently active first, with their status; archived sessions are omitted. */
   listSessions(options?: { limit?: number }): Promise<ClientSessionList>;
+  /** Enabled providers, models, reasoning levels and live projects available for a new session. */
+  listSessionOptions(): Promise<ClientSessionOptions>;
+  /** Creates a background session and submits the first prompt as the user. */
+  createSession(options: ClientCreateSessionOptions): Promise<ClientCreatedSession>;
+  /** Focuses a fresh, optionally prefilled composer without submitting anything. */
+  openDraft(options?: OpenDraftOptions): Promise<void>;
   /** Shows the session in a chat view, opening one when none exists; focus moves only when asked. */
   openSession(sessionId: string, options?: { focus?: boolean }): Promise<void>;
   /** Delivers text as the user's own prompt; `interrupt` without text only stops the session. */
@@ -59,7 +69,10 @@ export interface ClaudianAPI {
  */
 export function createClaudianAPI(
   messaging: SessionMessagingService,
-  views: { openSession(sessionId: string, options: { focus: boolean }): Promise<void> },
+  views: {
+    openDraft(options: ResolvedDraftOptions): Promise<void>;
+    openSession(sessionId: string, options: { focus: boolean }): Promise<void>;
+  },
   getSettings: () => Readonly<Pick<ClaudianSettings, 'allowPluginAPIActions'>>,
 ): ClaudianAPI {
   const requireActionsAllowed = (): void => {
@@ -71,6 +84,15 @@ export function createClaudianAPI(
     version: 1 as const,
     getActiveSessionId: () => messaging.getActiveSessionId(),
     listSessions: (options?: { limit?: number }) => messaging.listSessions(options),
+    listSessionOptions: () => messaging.listSessionOptions(),
+    createSession: async (options: ClientCreateSessionOptions) => {
+      requireActionsAllowed();
+      return messaging.createSession(options);
+    },
+    openDraft: async (options = {}) => {
+      requireActionsAllowed();
+      await views.openDraft(messaging.resolveDraft(options));
+    },
     openSession: async (sessionId: string, options: { focus?: boolean } = {}) => {
       requireActionsAllowed();
       await messaging.requireSession(sessionId);

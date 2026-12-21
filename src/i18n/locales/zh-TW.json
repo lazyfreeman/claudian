@@ -177,6 +177,7 @@
       "regionLabel": "Claudian 聊天",
       "showHistory": "顯示對話",
       "move": "移動聊天面板",
+      "resizeHeight": "調整聊天面板高度",
       "working": "處理中…",
       "thinking": "思考中…",
       "interrupted": "已中斷",
@@ -287,6 +288,7 @@
       "nodes": "已選取 {count} 個節點"
     },
     "questions": {
+      "expiresIn": "{seconds} 秒後到期",
       "title": "問題",
       "submit": "送出",
       "review": "檢查你的回答",
@@ -610,6 +612,7 @@
       "searchContent": "搜尋符合的內容：{pattern}",
       "unknownPattern": "（未知）",
       "deepseekRequest": "DeepSeek 請求授權。",
+      "computerUse": "自動電腦操作",
       "deepseekTool": "DeepSeek 工具"
     },
     "disclosure": {
@@ -737,12 +740,20 @@
       "showNumber": "顯示編號",
       "showName": "顯示名稱",
       "showTitle": "顯示標題",
-      "moveLeft": "向左移動",
-      "moveRight": "向右移動",
       "closeTab": "關閉分頁",
+      "newGroup": "新增群組",
+      "defaultGroupName": "群組",
+      "moveToGroup": "移動到「{name}」",
+      "moveToAnyGroup": "移動到",
+      "leaveGroup": "從群組中移除",
+      "renameGroup": "重新命名群組…",
+      "groupName": "群組名稱",
+      "groupTabs": "{name}，{count} 個分頁",
+      "groupTabsPlural": "{name}，{count} 個分頁",
+      "ungroup": "取消群組",
+      "closeGroup": "關閉群組中的分頁",
       "undoClose": "復原",
       "undoCloseName": "復原關閉 {title}",
-      "active": "目前",
       "needsInput": "需要你輸入",
       "working": "處理中",
       "errorReview": "因錯誤而停止，可供檢閱",
@@ -938,6 +949,10 @@
       "name": "聊天字型大小",
       "desc": "依筆記字型大小的比例縮放聊天文字。100% 與筆記相同。"
     },
+    "colorBlindFriendlyColors": {
+      "name": "色盲友善配色",
+      "desc": "以青色表示已完成的分頁和待辦事項，藍色表示其他成功狀態和新增內容，黃色表示警告和等待輸入。錯誤和刪除的內容仍以紅色表示。"
+    },
     "autoTitle": {
       "name": "自動產生對話標題",
       "desc": "在使用者送出第一則訊息後自動產生對話標題。"
@@ -1027,11 +1042,11 @@
     },
     "restoreTabsOnStartup": {
       "name": "啟動時還原分頁",
-      "desc": "單欄模式下重新開啟所有分頁，雙欄模式下僅重新開啟上次使用的分頁。"
+      "desc": "啟動 Obsidian 或重新開啟 Claudian 時，單欄模式下還原所有分頁，雙欄模式下僅還原上次使用的分頁。"
     },
     "allowPluginAPIActions": {
       "name": "允許其他外掛透過外掛 API 執行操作",
-      "desc": "允許其他已啟用的外掛透過 Claudian 的外掛 API 傳送提示詞（會被視為你本人的輸入）、停止正在執行的回合、回答核准請求和問題，以及開啟工作階段。關閉時仍可讀取工作階段和回覆。"
+      "desc": "允許其他已啟用的外掛透過 Claudian 的外掛 API 傳送提示詞（會被視為你本人的輸入）、停止正在執行的回合、回答核准請求和問題、預填草稿，以及建立或開啟工作階段。關閉時仍可讀取工作階段和回覆。"
     },
     "sessionAutoArchiveAfter": {
       "name": "自動封存閒置的工作階段",

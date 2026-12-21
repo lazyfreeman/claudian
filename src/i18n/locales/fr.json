@@ -177,6 +177,7 @@
       "regionLabel": "Chat Claudian",
       "showHistory": "Afficher la conversation",
       "move": "Déplacer le panneau de conversation",
+      "resizeHeight": "Redimensionner la hauteur du panneau de chat",
       "working": "En cours…",
       "thinking": "Réflexion…",
       "interrupted": "Interrompu",
@@ -287,6 +288,7 @@
       "nodes": "{count} nœuds sélectionnés"
     },
     "questions": {
+      "expiresIn": "Expire dans {seconds} s",
       "title": "Question",
       "submit": "Envoyer",
       "review": "Vérifiez vos réponses",
@@ -610,6 +612,7 @@
       "searchContent": "Rechercher le contenu correspondant à : {pattern}",
       "unknownPattern": "(inconnu)",
       "deepseekRequest": "DeepSeek demande une autorisation.",
+      "computerUse": "Utilisation de l’ordinateur",
       "deepseekTool": "Outil DeepSeek"
     },
     "disclosure": {
@@ -737,12 +740,20 @@
       "showNumber": "Afficher le numéro",
       "showName": "Afficher le nom",
       "showTitle": "Afficher le titre",
-      "moveLeft": "Déplacer vers la gauche",
-      "moveRight": "Déplacer vers la droite",
       "closeTab": "Fermer l’onglet",
+      "newGroup": "Nouveau groupe",
+      "defaultGroupName": "Groupe",
+      "moveToGroup": "Déplacer vers « {name} »",
+      "moveToAnyGroup": "Déplacer vers",
+      "leaveGroup": "Retirer du groupe",
+      "renameGroup": "Renommer le groupe…",
+      "groupName": "Nom du groupe",
+      "groupTabs": "{name}, {count} onglet",
+      "groupTabsPlural": "{name}, {count} onglets",
+      "ungroup": "Dissocier",
+      "closeGroup": "Fermer les onglets du groupe",
       "undoClose": "Annuler",
       "undoCloseName": "Annuler la fermeture de {title}",
-      "active": "actif",
       "needsInput": "nécessite votre intervention",
       "working": "en cours",
       "errorReview": "arrêté à la suite d’une erreur, prêt à être examiné",
@@ -938,6 +949,10 @@
       "name": "Taille de police du chat",
       "desc": "Ajuste le texte du chat par rapport à la taille de police des notes. 100 % correspond aux notes."
     },
+    "colorBlindFriendlyColors": {
+      "name": "Couleurs adaptées au daltonisme",
+      "desc": "Afficher en cyan les onglets et les tâches terminés, en bleu les autres réussites et les ajouts, et en jaune les avertissements et les demandes de saisie. Les erreurs et les suppressions restent en rouge."
+    },
     "autoTitle": {
       "name": "Générer automatiquement les titres de conversation",
       "desc": "Génère automatiquement les titres de conversation après le premier message de l’utilisateur."
@@ -1027,11 +1042,11 @@
     },
     "restoreTabsOnStartup": {
       "name": "Restaurer les onglets au démarrage",
-      "desc": "Rouvrir tous les onglets en mode volet unique, ou uniquement le dernier onglet actif en mode double volet."
+      "desc": "Au démarrage d’Obsidian ou à la réouverture de Claudian, restaurer tous les onglets en mode volet unique ou uniquement le dernier onglet actif en mode double volet."
     },
     "allowPluginAPIActions": {
       "name": "Autoriser les autres plugins à agir via l'API de plugin",
-      "desc": "Permet aux autres plugins activés d'envoyer des instructions qui arrivent comme les vôtres, d'arrêter les tours en cours, de répondre aux approbations et aux questions, et d'ouvrir des sessions via l'API de plugin de Claudian. La lecture des sessions et des réponses reste disponible lorsque cette option est désactivée."
+      "desc": "Permet aux autres plugins activés d'envoyer des instructions qui arrivent comme les vôtres, d'arrêter les tours en cours, de répondre aux approbations et aux questions, de préremplir des brouillons et de créer ou d'ouvrir des sessions via l'API de plugin de Claudian. La lecture des sessions et des réponses reste disponible lorsque cette option est désactivée."
     },
     "sessionAutoArchiveAfter": {
       "name": "Archiver automatiquement les sessions inactives",

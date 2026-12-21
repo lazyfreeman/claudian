@@ -177,6 +177,7 @@
       "regionLabel": "Claudian 聊天",
       "showHistory": "显示对话",
       "move": "移动聊天面板",
+      "resizeHeight": "调整聊天面板高度",
       "working": "处理中…",
       "thinking": "思考中…",
       "interrupted": "已中断",
@@ -287,6 +288,7 @@
       "nodes": "已选择 {count} 个节点"
     },
     "questions": {
+      "expiresIn": "{seconds} 秒后过期",
       "title": "问题",
       "submit": "提交",
       "review": "检查你的回答",
@@ -610,6 +612,7 @@
       "searchContent": "搜索匹配的内容：{pattern}",
       "unknownPattern": "（未知）",
       "deepseekRequest": "DeepSeek 请求授权。",
+      "computerUse": "自动电脑操作",
       "deepseekTool": "DeepSeek 工具"
     },
     "disclosure": {
@@ -737,12 +740,20 @@
       "showNumber": "显示编号",
       "showName": "显示名称",
       "showTitle": "显示标题",
-      "moveLeft": "向左移动",
-      "moveRight": "向右移动",
       "closeTab": "关闭标签页",
+      "newGroup": "新建分组",
+      "defaultGroupName": "分组",
+      "moveToGroup": "移动到“{name}”",
+      "moveToAnyGroup": "移动到",
+      "leaveGroup": "从分组中移除",
+      "renameGroup": "重命名分组…",
+      "groupName": "分组名称",
+      "groupTabs": "{name}，{count} 个标签页",
+      "groupTabsPlural": "{name}，{count} 个标签页",
+      "ungroup": "取消分组",
+      "closeGroup": "关闭分组中的标签页",
       "undoClose": "撤销",
       "undoCloseName": "撤销关闭 {title}",
-      "active": "当前",
       "needsInput": "需要你输入",
       "working": "处理中",
       "errorReview": "因错误而停止，可供查看",
@@ -938,6 +949,10 @@
       "name": "聊天字体大小",
       "desc": "按笔记字体大小的比例缩放聊天文本。100% 与笔记相同。"
     },
+    "colorBlindFriendlyColors": {
+      "name": "色盲友好配色",
+      "desc": "用青色表示已完成的标签页和待办事项，蓝色表示其他成功状态和新增内容，黄色表示警告和等待输入。错误和删除的内容仍用红色表示。"
+    },
     "autoTitle": {
       "name": "自动生成对话标题",
       "desc": "在用户发送首条消息后自动生成对话标题。"
@@ -1027,11 +1042,11 @@
     },
     "restoreTabsOnStartup": {
       "name": "启动时恢复标签页",
-      "desc": "单栏模式下重新打开所有标签页，双栏模式下仅重新打开上次活动的标签页。"
+      "desc": "启动 Obsidian 或重新打开 Claudian 时，单栏模式下恢复所有标签页，双栏模式下仅恢复上次使用的标签页。"
     },
     "allowPluginAPIActions": {
       "name": "允许其他插件通过插件 API 执行操作",
-      "desc": "允许其他已启用的插件通过 Claudian 的插件 API 发送提示词（会被视为你本人的输入）、停止正在运行的轮次、回答批准请求和问题，以及打开会话。关闭时仍可读取会话和回复。"
+      "desc": "允许其他已启用的插件通过 Claudian 的插件 API 发送提示词（会被视为你本人的输入）、停止正在运行的轮次、回答批准请求和问题、预填草稿，以及创建或打开会话。关闭时仍可读取会话和回复。"
     },
     "sessionAutoArchiveAfter": {
       "name": "自动归档不活跃会话",

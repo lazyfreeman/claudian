@@ -10,6 +10,12 @@ import { TabStatePersistenceCoordinator } from '@/features/chat/tabs/persistence
 import type { TabBar } from '@/features/chat/tabs/TabBar';
 import type { TabManager } from '@/features/chat/tabs/TabManager';
 
+const CLOSED_WORKSPACE_KEY = 'realclaudian:closedTabWorkspace';
+
+function encodeWorkspace(state: AppTabManagerState): TabWorkspaceViewState {
+  return { version: TAB_WORKSPACE_VIEW_STATE_VERSION, ...state };
+}
+
 /** The tab manager operations the workspace lifecycle restores, snapshots, and seals. */
 export type TabWorkspaceTabManager = Pick<
   TabManager,
@@ -21,6 +27,7 @@ type TabWorkspacePersistence = Pick<TabStatePersistenceCoordinator, 'update' | '
 
 export interface TabWorkspaceLifecycleHost {
   getPlugin(): Pick<ChatFeatureHost, 'app' | 'settings' | 'ensureConversationMetadataLoaded'>;
+  hasOtherChatLeaf(): boolean;
   getTabManager(): TabWorkspaceTabManager | null;
   getTabBar(): Pick<TabBar, 'getExpandedTitleTabIds' | 'expandTitles'> | null;
   /** Publishes presentation once the restored workspace owns the view lifecycle. */
@@ -36,19 +43,20 @@ export interface TabWorkspaceOpening {
 }
 
 type WorkspaceLifecycle =
-  | { phase: 'waiting' | 'ready' | 'closing'; revision: number }
+  | { phase: 'waiting' | 'ready' | 'failed' | 'closing'; revision: number }
   | { phase: 'restoring' | 'admitted'; revision: number; promise: Promise<void> };
 
 /**
- * Owns a chat view's tab workspace across open and close: Obsidian-delivered view state, the
- * restore plan, view-scoped persistence, and the drained shutdown snapshot that a same-instance
- * reopen restores from. While restoration is pending, its full plan stays the persistence
- * authority; once tab identities are admitted, live membership owns the lifecycle.
+ * Owns a chat view's restore plan and layout persistence. A same-instance reopen uses the
+ * finalized shutdown snapshot. A replacement leaf can recover it from vault-local storage.
+ * The full plan stays authoritative while restoration is pending.
  */
 export class TabWorkspaceLifecycle {
   private persistence: TabStatePersistenceCoordinator | null = null;
+  // Callers can arrive before Obsidian delivers state or announces layout readiness.
+  private readonly readyWaiters = new Set<() => void>();
   private lifecycle: WorkspaceLifecycle = { phase: 'waiting', revision: 0 };
-  // A delivery may precede open or supersede metadata loading. A null plan is a delivered fresh start.
+  // A delivery may precede open or supersede metadata loading. A missing workspace permits the vault fallback.
   private delivery: { plan: AppTabManagerState | null } | null = null;
   // Plugin unload can snapshot without closing. A reopen consumes the snapshot of the previous lifecycle.
   private finalizedState: AppTabManagerState | null = null;
@@ -67,11 +75,7 @@ export class TabWorkspaceLifecycle {
       ?? this.finalizedState;
     if (!state) return {};
 
-    const tabWorkspace: TabWorkspaceViewState = {
-      version: TAB_WORKSPACE_VIEW_STATE_VERSION,
-      ...state,
-    };
-    return { [TAB_WORKSPACE_VIEW_STATE_KEY]: tabWorkspace };
+    return { [TAB_WORKSPACE_VIEW_STATE_KEY]: encodeWorkspace(state) };
   }
 
   async setState(state: unknown): Promise<void> {
@@ -85,7 +89,7 @@ export class TabWorkspaceLifecycle {
 
     this.delivery = {
       plan: record && TAB_WORKSPACE_VIEW_STATE_KEY in record
-        ? decodeTabWorkspaceViewState(record[TAB_WORKSPACE_VIEW_STATE_KEY])
+        ? decodeTabWorkspaceViewState(record[TAB_WORKSPACE_VIEW_STATE_KEY]) ?? { openTabs: [], activeTabId: null }
         : null,
     };
     await this.initializeAfterLayout(revision);
@@ -93,6 +97,7 @@ export class TabWorkspaceLifecycle {
 
   /** Starts an open lifecycle; a reopen during close keeps the finalized snapshot. */
   beginOpen(): TabWorkspaceOpening {
+    this.releaseWaiters();
     const isReopening = this.lifecycle.phase === 'closing';
     const closingSnapshot = isReopening ? this.shutdownSnapshotPromise : null;
     if (!isReopening) this.finalizedState = null;
@@ -128,7 +133,7 @@ export class TabWorkspaceLifecycle {
     return persistence;
   }
 
-  /** Restores from the finalized snapshot on reopen, otherwise from Obsidian's delivered state. */
+  /** Reopen from the finalized snapshot or wait for Obsidian to deliver the new leaf's state. */
   async completeOpen(opening: TabWorkspaceOpening): Promise<void> {
     const reopeningState = opening.isReopening ? this.finalizedState : null;
     if (reopeningState) {
@@ -153,6 +158,20 @@ export class TabWorkspaceLifecycle {
     return this.lifecycle.phase === 'ready';
   }
 
+  /** Wait for this open only. A closed, superseded or failed restore cannot accept a draft. */
+  async whenReady(): Promise<void> {
+    const { revision, phase } = this.lifecycle;
+    if (phase === 'waiting' || phase === 'restoring' || phase === 'admitted') {
+      await new Promise<void>(resolve => this.readyWaiters.add(resolve));
+    }
+    if (!this.isInitialized(revision)) throw new Error('Chat tabs are unavailable');
+  }
+
+  private releaseWaiters(): void {
+    for (const resolve of this.readyWaiters) resolve();
+    this.readyWaiters.clear();
+  }
+
   /** Records live membership, unless the pending restore plan is still the authority. */
   persist(
     tabManager: Pick<TabManager, 'getPersistedState'> | null = this.host.getTabManager(),
@@ -166,6 +185,7 @@ export class TabWorkspaceLifecycle {
 
   /** Starts a close lifecycle and returns its revision. */
   beginClose(): number {
+    this.releaseWaiters();
     this.lifecycle = { phase: 'closing', revision: this.lifecycle.revision + 1 };
     return this.lifecycle.revision;
   }
@@ -199,6 +219,7 @@ export class TabWorkspaceLifecycle {
 
   /** Snapshots without closing the view; the drain itself begins tab-manager shutdown. */
   async prepareForPluginUnload(): Promise<void> {
+    this.releaseWaiters();
     await this.snapshotForShutdown(this.host.getTabManager(), this.persistence);
   }
 
@@ -219,7 +240,9 @@ export class TabWorkspaceLifecycle {
       this.finalizedState = finalState;
       tabManager?.sealShutdownSnapshot();
     }
-    if (!persistence || !finalState) return;
+    if (!finalState) return;
+    this.saveClosedWorkspace(this.host.getPlugin().settings.restoreTabsOnStartup ? finalState : null);
+    if (!persistence) return;
     try {
       persistence.update(finalState);
       await persistence.flush();
@@ -241,6 +264,8 @@ export class TabWorkspaceLifecycle {
 
         this.lifecycle = { phase: 'ready', revision };
         this.finalizedState = null;
+        // The live layout now owns the tabs. A leaf lost without onClose must not replay an older snapshot.
+        this.saveClosedWorkspace(null);
         this.host.onInitialized();
         return;
       }
@@ -250,8 +275,29 @@ export class TabWorkspaceLifecycle {
       await promise;
     } finally {
       if ('promise' in this.lifecycle && this.lifecycle.promise === promise) {
-        this.lifecycle = { phase: 'waiting', revision };
+        // Only a new state delivery can retry a failed restore.
+        this.lifecycle = { phase: 'failed', revision };
       }
+      if (this.isCurrent(revision)) this.releaseWaiters();
+    }
+  }
+
+  private saveClosedWorkspace(state: AppTabManagerState | null): void {
+    try {
+      this.host.getPlugin().app.saveLocalStorage(CLOSED_WORKSPACE_KEY, state ? encodeWorkspace(state) : null);
+    } catch {
+      // Unavailable local storage must not block opening or saving the layout.
+    }
+  }
+
+  private startupPlan(delivered: AppTabManagerState | null): AppTabManagerState | null {
+    const { app, settings } = this.host.getPlugin();
+    if (!settings.restoreTabsOnStartup) return null;
+    if (delivered || this.host.hasOtherChatLeaf()) return delivered;
+    try {
+      return decodeTabWorkspaceViewState(app.loadLocalStorage(CLOSED_WORKSPACE_KEY));
+    } catch {
+      return null;
     }
   }
 
@@ -267,12 +313,7 @@ export class TabWorkspaceLifecycle {
       && this.host.getTabManager() === tabManager
       && this.delivery === delivery
     );
-    // Decoding guarantees a restorable plan; startup may still decline restoration.
-    const persistedState = reopeningState ?? delivery.plan;
-    const restorePlan: AppTabManagerState = persistedState
-      && (reopeningState !== undefined || this.host.getPlugin().settings.restoreTabsOnStartup)
-      ? persistedState
-      : { openTabs: [], activeTabId: null };
+    const restorePlan = reopeningState ?? this.startupPlan(delivery.plan) ?? { openTabs: [], activeTabId: null };
     delivery.plan = restorePlan;
     const conversationIds = Array.from(new Set(
       restorePlan.openTabs

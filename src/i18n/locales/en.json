@@ -177,6 +177,7 @@
       "regionLabel": "Claudian chat",
       "showHistory": "Show conversation",
       "move": "Move chat panel",
+      "resizeHeight": "Resize chat panel height",
       "working": "Working…",
       "thinking": "Thinking…",
       "interrupted": "Interrupted",
@@ -287,6 +288,7 @@
       "nodes": "{count} nodes selected"
     },
     "questions": {
+      "expiresIn": "Expires in {seconds}s",
       "title": "Question",
       "submit": "Submit",
       "review": "Review your answers",
@@ -610,6 +612,7 @@
       "searchContent": "Search content matching: {pattern}",
       "unknownPattern": "(unknown)",
       "deepseekRequest": "DeepSeek requests permission.",
+      "computerUse": "Computer Use",
       "deepseekTool": "DeepSeek tool"
     },
     "disclosure": {
@@ -737,12 +740,20 @@
       "showNumber": "Show number",
       "showName": "Show name",
       "showTitle": "Show title",
-      "moveLeft": "Move left",
-      "moveRight": "Move right",
       "closeTab": "Close tab",
+      "newGroup": "New group",
+      "defaultGroupName": "Group",
+      "moveToGroup": "Move to “{name}”",
+      "moveToAnyGroup": "Move to",
+      "leaveGroup": "Remove from group",
+      "renameGroup": "Rename group…",
+      "groupName": "Group name",
+      "groupTabs": "{name}, {count} tab",
+      "groupTabsPlural": "{name}, {count} tabs",
+      "ungroup": "Ungroup",
+      "closeGroup": "Close tabs in group",
       "undoClose": "Undo",
       "undoCloseName": "Undo closing {title}",
-      "active": "active",
       "needsInput": "needs your input",
       "working": "working",
       "errorReview": "stopped with an error, ready to review",
@@ -938,6 +949,10 @@
       "name": "Chat font size",
       "desc": "Scale chat text relative to the note font size. 100% matches notes."
     },
+    "colorBlindFriendlyColors": {
+      "name": "Color-blind friendly colors",
+      "desc": "Use cyan for finished tabs and completed to-dos, blue for other successes and additions, and yellow for warnings and input requests. Errors and removals stay red."
+    },
     "autoTitle": {
       "name": "Auto-generate conversation titles",
       "desc": "Automatically generate conversation titles after the first user message is sent."
@@ -1027,11 +1042,11 @@
     },
     "restoreTabsOnStartup": {
       "name": "Restore tabs on startup",
-      "desc": "Reopen all tabs in single-pane mode or the last active tab in dual-pane mode."
+      "desc": "When Obsidian starts or you reopen Claudian, restore all tabs in single-pane mode or the last active tab in dual-pane mode."
     },
     "allowPluginAPIActions": {
       "name": "Allow other plugins to act through the plugin API",
-      "desc": "Lets other enabled plugins send prompts that arrive as your own, stop running turns, answer approvals and questions, and open sessions through Claudian's plugin API. Reading sessions and replies stays available while this is off."
+      "desc": "Lets other enabled plugins send prompts that arrive as your own, stop running turns, answer approvals and questions, prefill drafts, and create or open sessions through Claudian's plugin API. Reading sessions and replies stays available while this is off."
     },
     "sessionAutoArchiveAfter": {
       "name": "Auto-archive inactive sessions",

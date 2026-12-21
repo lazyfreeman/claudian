@@ -301,6 +301,18 @@ export class MetadataCache extends Events {
 }
 
 export class App {
+  private readonly localStorage = new Map<string, string>();
+
+  loadLocalStorage(key: string): unknown {
+    const data = this.localStorage.get(key);
+    return data === undefined ? null : JSON.parse(data);
+  }
+
+  saveLocalStorage(key: string, data: unknown | null): void {
+    if (data === null) this.localStorage.delete(key);
+    else this.localStorage.set(key, JSON.stringify(data));
+  }
+
   metadataCache = new MetadataCache();
   keymap = createObsidianKeymap(new Scope(), () =>
     activeDocument?.defaultView ?? (typeof document === 'undefined' ? null : document.defaultView));
@@ -645,15 +657,25 @@ export function renderSettingDefinitions(container: HTMLElement, definitions: Se
 }
 
 class MockMenuItem {
+  /** The visible text; a fragment title also keeps its nodes in `titleContent`. */
   title = '';
+  titleContent: string | DocumentFragment = '';
   icon = '';
   disabled = false;
   checked: boolean | null = null;
   isLabel = false;
   clickHandler: (() => void) | null = null;
+  submenu: Menu | null = null;
+  #dom: HTMLElement | null = null;
 
-  setTitle = vi.fn((title: string) => {
-    this.title = title;
+  get dom(): HTMLElement {
+    this.#dom ??= document.createElement('div');
+    return this.#dom;
+  }
+
+  setTitle = vi.fn((title: string | DocumentFragment) => {
+    this.title = typeof title === 'string' ? title : title.textContent ?? '';
+    this.titleContent = title;
     return this;
   });
 
@@ -679,6 +701,15 @@ class MockMenuItem {
 
   setWarning = vi.fn((_isWarning: boolean) => this);
 
+  /** Undocumented in Obsidian's types; a submenu opens from its item, so it is not among the shown `instances`. */
+  setSubmenu = vi.fn((): Menu => {
+    if (!this.submenu) {
+      this.submenu = new Menu();
+      Menu.instances.splice(Menu.instances.indexOf(this.submenu), 1);
+    }
+    return this.submenu;
+  });
+
   onClick = vi.fn((handler: () => void) => {
     this.clickHandler = handler;
     return this;
@@ -691,7 +722,25 @@ export class Menu {
   items: MockMenuItem[] = [];
   useNativeMenu: boolean | null = null;
   showAtMouseEvent = vi.fn();
-  showAtPosition = vi.fn();
+  #dom: HTMLElement | null = null;
+
+  /** Undocumented in Obsidian's types. Created on first use, so suites without a DOM can build menus. */
+  get dom(): HTMLElement {
+    if (!this.#dom) {
+      this.#dom = document.createElement('div');
+      this.#dom.className = 'menu';
+    }
+    return this.#dom;
+  }
+
+  /** Attaches the menu where it was asked to open; Obsidian's own side choice needs a layout and is not modeled. */
+  showAtPosition = vi.fn((position: { x: number; y: number }, doc: Document = document): this => {
+    this.dom.append(...this.items.map(item => item.dom));
+    this.dom.style.left = `${position.x}px`;
+    this.dom.style.top = `${position.y}px`;
+    doc.body.appendChild(this.dom);
+    return this;
+  });
 
   constructor() {
     Menu.instances.push(this);
@@ -721,6 +770,7 @@ export class Menu {
 
   /** Runs the hide callbacks once, as Obsidian does when a shown menu closes. */
   hide = vi.fn(() => {
+    this.#dom?.remove();
     for (const callback of this.hideCallbacks.splice(0)) callback();
     return this;
   });

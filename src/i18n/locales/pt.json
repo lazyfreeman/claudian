@@ -177,6 +177,7 @@
       "regionLabel": "Chat do Claudian",
       "showHistory": "Mostrar conversa",
       "move": "Mover painel de chat",
+      "resizeHeight": "Redimensionar a altura do painel de chat",
       "working": "Trabalhando…",
       "thinking": "Pensando…",
       "interrupted": "Interrompido",
@@ -287,6 +288,7 @@
       "nodes": "{count} nós selecionados"
     },
     "questions": {
+      "expiresIn": "Expira em {seconds} s",
       "title": "Pergunta",
       "submit": "Enviar",
       "review": "Revise suas respostas",
@@ -610,6 +612,7 @@
       "searchContent": "Pesquisar conteúdo correspondente a: {pattern}",
       "unknownPattern": "(desconhecido)",
       "deepseekRequest": "O DeepSeek solicita permissão.",
+      "computerUse": "Uso do computador",
       "deepseekTool": "Ferramenta do DeepSeek"
     },
     "disclosure": {
@@ -737,12 +740,20 @@
       "showNumber": "Mostrar número",
       "showName": "Mostrar nome",
       "showTitle": "Mostrar título",
-      "moveLeft": "Mover para a esquerda",
-      "moveRight": "Mover para a direita",
       "closeTab": "Fechar aba",
+      "newGroup": "Novo grupo",
+      "defaultGroupName": "Grupo",
+      "moveToGroup": "Mover para “{name}”",
+      "moveToAnyGroup": "Mover para",
+      "leaveGroup": "Remover do grupo",
+      "renameGroup": "Renomear grupo…",
+      "groupName": "Nome do grupo",
+      "groupTabs": "{name}, {count} aba",
+      "groupTabsPlural": "{name}, {count} abas",
+      "ungroup": "Desagrupar",
+      "closeGroup": "Fechar abas do grupo",
       "undoClose": "Desfazer",
       "undoCloseName": "Desfazer fechamento de {title}",
-      "active": "ativa",
       "needsInput": "precisa da sua resposta",
       "working": "em andamento",
       "errorReview": "interrompida por um erro, pronta para revisão",
@@ -938,6 +949,10 @@
       "name": "Tamanho da fonte do chat",
       "desc": "Ajusta o texto do chat em relação ao tamanho da fonte das notas. 100% corresponde às notas."
     },
+    "colorBlindFriendlyColors": {
+      "name": "Cores para pessoas com daltonismo",
+      "desc": "Usar ciano para abas e tarefas concluídas, azul para outros indicadores de sucesso e adições e amarelo para avisos e solicitações de entrada. Erros e remoções continuam em vermelho."
+    },
     "autoTitle": {
       "name": "Gerar títulos de conversa automaticamente",
       "desc": "Gera automaticamente títulos de conversa após a primeira mensagem do usuário."
@@ -1027,11 +1042,11 @@
     },
     "restoreTabsOnStartup": {
       "name": "Restaurar abas ao iniciar",
-      "desc": "Reabrir todas as abas no modo de painel único ou apenas a última aba ativa no modo de painel duplo."
+      "desc": "Ao iniciar o Obsidian ou reabrir o Claudian, restaurar todas as abas no modo de painel único ou apenas a última aba ativa no modo de painel duplo."
     },
     "allowPluginAPIActions": {
       "name": "Permitir que outros plugins ajam pela API de plugins",
-      "desc": "Permite que outros plugins ativados enviem prompts que chegam como se fossem seus, interrompam turnos em andamento, respondam a aprovações e perguntas e abram sessões pela API de plugins do Claudian. A leitura de sessões e respostas continua disponível enquanto isto estiver desativado."
+      "desc": "Permite que outros plugins ativados enviem prompts que chegam como se fossem seus, interrompam turnos em andamento, respondam a aprovações e perguntas, preencham rascunhos e criem ou abram sessões pela API de plugins do Claudian. A leitura de sessões e respostas continua disponível enquanto isto estiver desativado."
     },
     "sessionAutoArchiveAfter": {
       "name": "Arquivar sessões inativas automaticamente",

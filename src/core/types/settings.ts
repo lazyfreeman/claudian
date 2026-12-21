@@ -135,6 +135,7 @@ export interface ClaudianSettings {
   notifyOnTurnComplete: boolean;
   /** Chat text size as a percentage of the note font size. */
   chatFontScale: number;
+  colorBlindFriendlyColors: boolean;
 
   // Content settings
   excludedTags: string[];
@@ -179,10 +180,12 @@ export interface ClaudianSettings {
   enableZenMode: boolean;
   /** Null keeps the zen panel docked. */
   zenModePosition: ZenModePosition | null;
+  /** Null keeps the stylesheet's default zen history height. */
+  zenModeHistoryHeight: number | null;
   enableDualPane: boolean;
   dualPaneSide: DualPaneSide;
   restoreTabsOnStartup: boolean;
-  /** Lets other plugins send prompts, answer interactions and open sessions through the plugin API. */
+  /** Lets other plugins send prompts, answer interactions, prefill drafts, and create or open sessions through the plugin API. */
   allowPluginAPIActions: boolean;
   /**
    * Vault-wide record that Sync unified Claude skills into `.agents/skills`. The

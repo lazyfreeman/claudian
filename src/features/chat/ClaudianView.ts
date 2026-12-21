@@ -8,6 +8,7 @@ import { VIEW_TYPE_CLAUDIAN } from '@/core/types';
 import type { ChatFeatureHost, TabId } from '@/features/chat/ChatFeatureHost';
 import { SessionManagerSurface, setControlAvailability } from '@/features/chat/session-manager/SessionManagerSurface';
 import { SessionNavigation } from '@/features/chat/session-manager/SessionNavigation';
+import type { ResolvedDraftOptions } from '@/features/chat/session-messaging/sessionOptionResolution';
 import { getSessionProviderId } from '@/features/chat/sessions/sessionProvider';
 import type { ChatTab } from '@/features/chat/tabs/ChatTab';
 import { inheritedDraftSeed } from '@/features/chat/tabs/draftSeed';
@@ -180,6 +181,7 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   private createTabWorkspace(): TabWorkspaceLifecycle {
     return new TabWorkspaceLifecycle({
       getPlugin: () => this.plugin,
+      hasOtherChatLeaf: () => this.app.workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN).some(leaf => leaf !== this.leaf),
       getTabManager: () => this.tabManager,
       getTabBar: () => this.tabBar,
       onInitialized: () => {
@@ -451,7 +453,17 @@ export class ClaudianView extends ItemView implements ZenModeSource {
         void this.handleTabClose(tabId);
       },
       onTabLabelChange: (tabId, label) => this.tabManager?.setTabLabel(tabId, label),
-      onTabMove: (tabId, beforeTabId) => this.tabManager?.moveTab(tabId, beforeTabId),
+      onTabMove: (tabId, beforeTabId, group) => this.tabManager?.moveTab(tabId, beforeTabId, group),
+      onTabGroupCreate: (tabId) => {
+        const groupId = this.tabManager?.createTabGroup(tabId);
+        if (groupId) this.beginTabBarRename(groupId);
+      },
+      onTabGroupChange: (groupId, patch) => this.tabManager?.updateTabGroup(groupId, patch),
+      onTabGroupMove: (groupId, beforeTabId) => this.tabManager?.moveTabGroup(groupId, beforeTabId),
+      onTabGroupRemove: (groupId) => this.tabManager?.ungroupTabs(groupId),
+      onTabGroupClose: (groupId) => {
+        void this.closeTabGroup(groupId);
+      },
       onDisplayStateChanged: () => this.tabWorkspace.persist(),
     });
 
@@ -534,6 +546,12 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     else await tabManager.openConversation(conversationId, options);
   }
 
+  async openDraft(options: ResolvedDraftOptions): Promise<void> {
+    await this.tabWorkspace.whenReady();
+    if (!this.tabManager) throw new Error('Chat tabs are unavailable');
+    await this.tabManager.openDraft(options);
+  }
+
   /** New from the view (sidebar New, compact New tab) stays in the shown session's project. */
   async startNewConversation(): Promise<void> {
     if (this.layout.isWide) {
@@ -595,6 +613,21 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     } catch {
       new Notice(t('chat.tabNavigation.closeFailed'));
     }
+  }
+
+  /** Closes a group's tabs one at a time, the current one last so its neighbours are not activated on the way. */
+  private async closeTabGroup(groupId: string): Promise<void> {
+    const members = this.tabManager?.getTabBarItems().filter(item => item.group?.id === groupId) ?? [];
+    for (const { id } of members.sort((a, b) => Number(a.isActive) - Number(b.isActive))) await this.handleTabClose(id);
+    // The last tab stays open as a blank draft, which nothing is left to group with.
+    if (this.tabManager?.getTabBarItems().every(item => !item.canClose)) this.tabManager.ungroupTabs(groupId);
+  }
+
+  /** Renames a tab or group whose control may only now be entering the bar. */
+  private beginTabBarRename(key: string): boolean {
+    if (!this.tabManager || !this.tabBar) return false;
+    this.tabBar.update(this.tabManager.getTabBarItems());
+    return this.tabBar.beginRename(key);
   }
 
   async createNewTab(): Promise<AssembledTabRuntime | null> {
@@ -732,7 +765,9 @@ export class ClaudianView extends ItemView implements ZenModeSource {
 
   renameActiveTab(): boolean {
     const activeTabId = this.tabManager?.getActiveTabId();
-    return !!activeTabId && this.isTabBarVisible() && !!this.tabBar?.beginRename(activeTabId);
+    if (!activeTabId || !this.isTabBarVisible()) return false;
+    this.tabManager?.unfoldTab(activeTabId);
+    return this.beginTabBarRename(activeTabId);
   }
 
   /** Appends text to the active composer without sending it. */
